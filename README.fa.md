@@ -5,7 +5,7 @@
 # ⚡ HotaruNet (هوتارو نت) — فیلترشکن هوشمند و رایگان اندروید و ویندوز
 
 **کلاینت خودکار، پرسرعت، کم‌مصرف و بدون نیاز به کانفیگ برای اندروید و ویندوز ۱۰ و ۱۱**  
-*(VLESS REALITY • Hysteria 2 • Cloudflare WARP • XHTTP / SplitHTTP • Xray-core • Wintun TUN)*
+*(VLESS REALITY • Cloudflare MASQUE HTTP/3 • AmneziaWG • WireGuard + Noise • Outline • Hysteria 2 • XHTTP • Wintun TUN)*
 
 🌐 **زبان:** [🇬🇧 English](README.md) | **🇮🇷 فارسی (Persian)**
 
@@ -28,9 +28,14 @@
 
 ---
 
-## 📥 دانلود مستقیم آخرین نسخه (`v2.3.45`)
+## 📥 دانلود مستقیم آخرین نسخه (`v2.3.46`)
 
 HotaruNet به‌صورت کاملاً نیتیو هم برای **ویندوز (کامپیوتر و لپ‌تاپ)** و هم برای **اندروید (گوشی و تبلت)** در دسترس است — بدون نیاز به خرید اشتراک، وارد کردن دستی کانفیگ یا ساخت اکانت.
+
+> 🆕 **تغییرات مهم نسخه `v2.3.46`:**
+> - **🎮 حالت گیمینگ (بتا) + موتور کاهش نوسان (Low-Jitter):** اسکن کل سرورها مستقیماً روی اینترنت کاربر، تست پینگ ۱۰ ثانیه‌ای پیوسته داخل تانل باز (۲۰ نمونه)، `MTU 1340`، `TcpNoDelay` و حذف مکث Sniffing روی پکت‌های بازی.
+> - **⚡ نمایش زنده‌ی متود متصل:** نمایش دقیق پروتکل و کشور متصل (`VLESS REALITY • Vision`، `Outline / Shadowsocks`، `Cloudflare MASQUE • HTTP/3`، `Hysteria 2`، `AmneziaWG`) زیر دایره اتصال و در کارت وضعیت.
+> - **🚀 اتصال سریع‌تر (~۳ تا ۴ ثانیه) و پشتیبانی از پروتکل‌های جدید:** افزوده شدن `Cloudflare MASQUE (HTTP/3)`، `AmneziaWG`، `WireGuard + UDP Noise` و `Outline (ssconf://)` همراه با حذف باگ `Invalid config`.
 
 ### 🪟 دانلود نسخه ویندوز (کامپیوتر و لپ‌تاپ)
 
@@ -57,10 +62,10 @@ HotaruNet به‌صورت کاملاً نیتیو هم برای **ویندوز (
 
 | بسته دانلودی | سیستم‌عامل و معماری | حجم | مشخصات و کد اعتبارسنجی (SHA-256) |
 | --- | --- | --- | --- |
-| [**`HotaruNet_v2.3.45_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.45/HotaruNet_v2.3.45_windows_x64.zip) | **ویندوز ۱۰ و ۱۱ (۶۴ بیتی)** | **۴۵.۹ مگابایت** | **نسخه پرتابل و آماده اجرا** (شامل نرم‌افزار اصلی `HotaruNet.exe`، سرویس پیشرفته TUN، کتابخانه بهینه‌شده Xray-core و درایور رسمی Wintun).<br/>`SHA-256: 25567243E173AD581F3ED9397973C1FCF5E503233EB517AD5F6AE963F1194CB5` |
+| [**`HotaruNet_v2.3.46_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.46/HotaruNet_v2.3.46_windows_x64.zip) | **ویندوز ۱۰ و ۱۱ (۶۴ بیتی)** | **۲۴.۹ مگابایت** | **نسخه پرتابل و آماده اجرا** (شامل نرم‌افزار اصلی `HotaruNet.exe`، سرویس پیشرفته TUN، کتابخانه بهینه‌شده Xray-core و درایور رسمی Wintun).<br/>`SHA-256: A76D73ECEA9C12697C22AA882C2C1BE66BD72EBF5DB4422E329E5A46FCDBC6AB` |
 
 #### 🚀 راهنمای سریع استفاده در ویندوز:
-1. فایل [**`HotaruNet_v2.3.45_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.45/HotaruNet_v2.3.45_windows_x64.zip) را دانلود کرده و **کل پوشه را کامل از حالت فشرده خارج (Extract) کنید** *(مستقیم از داخل پنجره WinRAR یا فایل ZIP اجرا نکنید تا فایل‌های کنار برنامه شامل `libhotarucore.dll`، `WebView2Loader.dll`، `wintun.dll` و پوشه `assets` به‌درستی بارگذاری شوند)*.
+1. فایل [**`HotaruNet_v2.3.46_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.46/HotaruNet_v2.3.46_windows_x64.zip) را دانلود کرده و **کل پوشه را کامل از حالت فشرده خارج (Extract) کنید** *(مستقیم از داخل پنجره WinRAR یا فایل ZIP اجرا نکنید تا فایل‌های کنار برنامه شامل `libhotarucore.dll`، `WebView2Loader.dll`، `wintun.dll` و پوشه `assets` به‌درستی بارگذاری شوند)*.
 2. روی فایل **`HotaruNet.exe`** کلیک کنید تا اجرا شود.
 3. حالت دلخواه را انتخاب کنید:
    - **System Proxy (پیش‌فرض):** بدون نیاز به دسترسی Administrator فوراً متصل می‌شود و پروکسی سیستم را تنظیم و هنگام خروج ریست می‌کند.
@@ -74,15 +79,15 @@ HotaruNet به‌صورت کاملاً نیتیو هم برای **ویندوز (
 
 ### 📱 دانلود مستقیم نسخه اندروید (APK)
 
-فایل‌های نصبی رسمی و امضاشده (APK) مستقیماً از [**صفحه Releases گیت‌هاب (`v2.3.45`)**](https://github.com/OneForAllHub/HotaruNet/releases/latest):
+فایل‌های نصبی رسمی و امضاشده (APK) مستقیماً از [**صفحه Releases گیت‌هاب (`v2.3.46`)**](https://github.com/OneForAllHub/HotaruNet/releases/latest):
 
 | نام فایل APK | پردازنده / دستگاه هدف | پیشنهاد برای چه گوشی‌هایی؟ |
 | --- | --- | --- |
-| [`HotaruNet_2.3.45_arm64-v8a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.45/HotaruNet_2.3.45_arm64-v8a.apk) | **ARM64 (64 بیتی)** (۲۸.۷ MB) | مناسب برای تمام گوشی‌های جدید سامسونگ، شیائومی و... (توصیه‌شده) |
-| [`HotaruNet_2.3.45_armeabi-v7a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.45/HotaruNet_2.3.45_armeabi-v7a.apk) | **ARMv7 (32 بیتی)** (۲۹.۲ MB) | گوشی‌ها و تبلت‌های قدیمی‌تر |
-| [`HotaruNet_2.3.45_x86_64.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.45/HotaruNet_2.3.45_x86_64.apk) | **x86_64** (۲۹.۷ MB) | شبیه‌سازهای اندروید روی کامپیوتر و کروم‌بوک |
-| [`HotaruNet_2.3.45_x86.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.45/HotaruNet_2.3.45_x86.apk) | **x86** (۳۰.۲ MB) | شبیه‌سازهای ۳۲ بیتی |
-| [`HotaruNet_2.3.45_universal.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.45/HotaruNet_2.3.45_universal.apk) | **همه‌کاره (Universal)** (۶۶.۶ MB) | قابل نصب روی تمام دستگاه‌ها بدون نیاز به دانستن مدل CPU |
+| [`HotaruNet_2.3.46_arm64-v8a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.46/HotaruNet_2.3.46_arm64-v8a.apk) | **ARM64 (64 بیتی)** | مناسب برای تمام گوشی‌های جدید سامسونگ، شیائومی و... (توصیه‌شده) |
+| [`HotaruNet_2.3.46_armeabi-v7a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.46/HotaruNet_2.3.46_armeabi-v7a.apk) | **ARMv7 (32 بیتی)** | گوشی‌ها و تبلت‌های قدیمی‌تر |
+| [`HotaruNet_2.3.46_x86_64.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.46/HotaruNet_2.3.46_x86_64.apk) | **x86_64** | شبیه‌سازهای اندروید روی کامپیوتر و کروم‌بوک |
+| [`HotaruNet_2.3.46_x86.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.46/HotaruNet_2.3.46_x86.apk) | **x86** | شبیه‌سازهای ۳۲ بیتی |
+| [`HotaruNet_2.3.46_universal.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.46/HotaruNet_2.3.46_universal.apk) | **همه‌کاره (Universal)** | قابل نصب روی تمام دستگاه‌ها بدون نیاز به دانستن مدل CPU |
 
 > 💡 هش SHA-256 همهٔ فایل‌ها در صفحهٔ [Releases](https://github.com/OneForAllHub/HotaruNet/releases/latest) قرار دارد و روی اندروید ۷ تا ۱۵ (API 24–35) پشتیبانی می‌شود.
 
