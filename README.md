@@ -61,7 +61,7 @@ High-performance portable client featuring **3 flexible routing modes**: **Syste
 
 | Release Package | Architecture & OS | Size | Description & SHA-256 Checksum |
 | --- | --- | --- | --- |
-| [**`HotaruNet_v2.3.47_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_v2.3.47_windows_x64.zip) | **Windows 10 / 11 (64-bit)** | **24.8 MB** | **Standalone Portable Archive** (Zero-Install). Includes `HotaruNet.exe`, privileged TUN service, obfuscated Xray-core DLL, and official Wintun driver.<br/>`SHA-256: 6FC4A962EA97224009CC71984F461F97286EFF0EAB14BB210583E2AC9C070457` |
+| [**`HotaruNet_v2.3.47_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_v2.3.47_windows_x64.zip) | **Windows 10 / 11 (64-bit)** | **24.5 MB** | **Standalone Portable Archive** (Zero-Install). Includes `HotaruNet.exe`, privileged TUN service, obfuscated Xray-core DLL, and official Wintun driver.<br/>`SHA-256: CC995EB3D69707BFF204317EA66F759DDAFD2962E01369148AC7EE2DE2A307CD` |
 
 #### 🚀 Quick Start for Windows:
 1. Download [**`HotaruNet_v2.3.47_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_v2.3.47_windows_x64.zip) and **extract the entire ZIP archive** to a folder first *(do not double-click `HotaruNet.exe` directly inside WinRAR / 7-Zip / ZIP preview, so `libhotarucore.dll`, `WebView2Loader.dll`, `wintun.dll`, and `assets/` load side-by-side)*.

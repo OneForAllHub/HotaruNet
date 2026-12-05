@@ -63,7 +63,7 @@ HotaruNet به‌صورت کاملاً نیتیو هم برای **ویندوز (
 
 | بسته دانلودی | سیستم‌عامل و معماری | حجم | مشخصات و کد اعتبارسنجی (SHA-256) |
 | --- | --- | --- | --- |
-| [**`HotaruNet_v2.3.47_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_v2.3.47_windows_x64.zip) | **ویندوز ۱۰ و ۱۱ (۶۴ بیتی)** | **۲۴.۸ مگابایت** | **نسخه پرتابل و آماده اجرا** (شامل نرم‌افزار اصلی `HotaruNet.exe`، سرویس پیشرفته TUN، کتابخانه بهینه‌شده Xray-core و درایور رسمی Wintun).<br/>`SHA-256: 6FC4A962EA97224009CC71984F461F97286EFF0EAB14BB210583E2AC9C070457` |
+| [**`HotaruNet_v2.3.47_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_v2.3.47_windows_x64.zip) | **ویندوز ۱۰ و ۱۱ (۶۴ بیتی)** | **۲۴.۵ مگابایت** | **نسخه پرتابل و آماده اجرا** (شامل نرم‌افزار اصلی `HotaruNet.exe`، سرویس پیشرفته TUN، کتابخانه بهینه‌شده Xray-core و درایور رسمی Wintun).<br/>`SHA-256: CC995EB3D69707BFF204317EA66F759DDAFD2962E01369148AC7EE2DE2A307CD` |
 
 #### 🚀 راهنمای سریع استفاده در ویندوز:
 1. فایل [**`HotaruNet_v2.3.47_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_v2.3.47_windows_x64.zip) را دانلود کرده و **کل پوشه را کامل از حالت فشرده خارج (Extract) کنید** *(مستقیم از داخل پنجره WinRAR یا فایل ZIP اجرا نکنید تا فایل‌های کنار برنامه شامل `libhotarucore.dll`، `WebView2Loader.dll`، `wintun.dll` و پوشه `assets` به‌درستی بارگذاری شوند)*.
