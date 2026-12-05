@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 
 PackageIdentifier: OneForAllHub.HotaruNet
-PackageVersion: 2.3.45
+PackageVersion: 2.3.47
 InstallerType: zip
 NestedInstallerType: portable
 NestedInstallerFiles:
@@ -9,7 +9,7 @@ NestedInstallerFiles:
   PortableCommandAlias: HotaruNet
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.45/HotaruNet_v2.3.45_windows_x64.zip
-  InstallerSha256: 25567243E173AD581F3ED9397973C1FCF5E503233EB517AD5F6AE963F1194CB5
+  InstallerUrl: https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_v2.3.47_windows_x64.zip
+  InstallerSha256: 6FC4A962EA97224009CC71984F461F97286EFF0EAB14BB210583E2AC9C070457
 ManifestType: installer
 ManifestVersion: 1.6.0

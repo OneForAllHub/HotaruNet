@@ -1,12 +1,12 @@
 {
-    "version": "2.3.45",
-    "description": "Autonomous zero-config Windows VPN (VLESS REALITY, Hysteria 2, WARP, XHTTP, Wintun TUN, Per-App Direct Bypass, Warm Reconnect, Live Switch Route, and No Proxy SOCKS5/HTTP)",
+    "version": "2.3.47",
+    "description": "Autonomous zero-config VPN for Windows (VLESS REALITY, Hysteria 2, Shadowsocks, VMess, Trojan, RTT-first node selection, Wintun TUN, Per-App Direct Bypass, Live Switch Route, and No Proxy SOCKS5/HTTP)",
     "homepage": "https://github.com/OneForAllHub/HotaruNet",
     "license": "GPL-3.0-only",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.45/HotaruNet_v2.3.45_windows_x64.zip",
-            "hash": "25567243e173ad581f3ed9397973c1fcf5e503233eb517ad5f6ae963f1194cb5"
+            "url": "https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_v2.3.47_windows_x64.zip",
+            "hash": "6fc4a962ea97224009cc71984f461f97286eff0eab14bb210583e2ac9c070457"
         }
     },
     "bin": "HotaruNet.exe",

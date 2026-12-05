@@ -1,0 +1,21 @@
+{
+  "configs": [
+    {
+      "id": "com.hotarunet.client",
+      "url": "https://github.com/OneForAllHub/HotaruNet",
+      "author": "OneForAllHub",
+      "name": "HotaruNet",
+      "preferredApkIndex": 0,
+      "additionalSettings": "{\"apkFilterRegEx\":\"arm64-v8a\",\"invertAPKFilter\":false}"
+    }
+  ],
+  "icon": "https://raw.githubusercontent.com/OneForAllHub/HotaruNet/main/V2rayNG/app/src/main/ic_launcher-web.png",
+  "categories": [
+    "Privacy & Security",
+    "Network"
+  ],
+  "description": {
+    "en": "Autonomous zero-config anti-censorship VPN client (VLESS REALITY, Hysteria 2, Shadowsocks, VMess, Trojan) with RTT-first node selection, 180+ nodes across 24 countries, and automatic failover.",
+    "fa": "کلاینت VPN خودکار و بدون نیاز به کانفیگ (VLESS REALITY، Hysteria 2، Shadowsocks، VMess، Trojan) با انتخاب نود بر اساس RTT واقعی، بیش از ۱۸۰ نود در ۲۴ کشور و تعویض خودکار مسیر."
+  }
+}
