@@ -34,4 +34,4 @@
 ## Upgrading Over Previous Versions
 
 - **Android (`2.3.44 / 2.3.45 / 2.3.46 / 2.3.47 → 2.3.48`):** Install directly over the existing app with `versionCode 4000791 (> 4000790)` and APK Signature Scheme v3 key rotation (`Hub VPN → HotaruNet`). Users on Android 7–8 upgrading from `2.3.46/2.3.47` should use `HotaruNet_2.3.48_universal_hotarunet_only.apk`.
-- **Windows:** Extract `HotaruNet_v2.3.48_windows_x64.zip` into a folder (your local DPAPI preferences in `%APPDATA%\HotaruNet` are preserved automatically).
+- **Windows:** Extract `HotaruNet_v2.3.48_windows_x64.zip` into a folder (your local DPAPI preferences in `%LOCALAPPDATA%\HotaruNet` are preserved automatically).
