@@ -1,4 +1,4 @@
-﻿<div dir="rtl" align="center">
+<div dir="rtl" align="center">
 
 <img src="V2rayNG/app/src/main/ic_launcher-web.png" alt="لوگوی فیلترشکن هوتارو نت برای اندروید و ویندوز" width="112" height="112" />
 
@@ -28,15 +28,15 @@
 
 ---
 
-## 📥 دانلود مستقیم آخرین نسخه (`v2.3.47`)
+## 📥 دانلود مستقیم آخرین نسخه (`v2.3.48`)
 
 HotaruNet به‌صورت کاملاً نیتیو هم برای **ویندوز (کامپیوتر و لپ‌تاپ)** و هم برای **اندروید (گوشی و تبلت)** در دسترس است — بدون نیاز به خرید اشتراک، وارد کردن دستی کانفیگ یا ساخت اکانت.
 
-> 🆕 **تغییرات مهم نسخه `v2.3.47`:**
-> - **🎯 انتخاب مسیر بر اساس RTT واقعی شما:** فید در هر بار باز کردن برنامه و هر اتصال تازه دریافت می‌شود و نودها بر اساس تأخیر اندازه‌گیری‌شده روی اینترنت خودتان رتبه‌بندی می‌شوند؛ بدون سوگیری کشور یا قاره.
-> - **🌍 استخر بزرگ‌تر و سالم‌تر:** ۱۲ میرور تازه، مهلت ۵ ثانیه‌ای پروب ۲۰۴ و مهلت کوتاه برای نودهای کند، بیش از ۱۸۰ نود سالم در ۲۴ کشور فراهم کرد. اگر اسکنی کمتر از ۶۰٪ نتیجه قبلی را ببیند، فید قبلی حفظ می‌شود.
-> - **🧹 پروتکل‌های تمیز:** فقط VLESS (REALITY / Vision / XHTTP / WS)، VMess، Trojan، Shadowsocks و Hysteria 2 منتشر می‌شوند؛ WireGuard/WARP، MASQUE، AmneziaWG و Outline در مرحله پارس رد می‌شوند.
-> - **♻️ آپدیت بدون حذف و اصلاح TUN ویندوز:** فایل‌های اندروید با چرخش کلید v3 از 2.3.44/2.3.45/2.3.46 مستقیم آپدیت می‌شوند؛ قطع/وصل TUN و لغو حالت گیمینگ در ویندوز اصلاح شد.
+> 🆕 **تغییرات مهم نسخه `v2.3.48`:**
+> - **⚡ انتخاب مسیر زیر ۵ ثانیه بدون گیرکردن روی نودهای کند:** تست فینالیست‌ها در اندروید و ویندوز با مدل کانال و مهلت کوتاه (`1100–1900ms`) انجام می‌شود تا یک نود معطل‌کننده باعث کندی اتصال یا بلک‌لیست اشتباه نودهای سالم نشود.
+> - **📈 سنجش واقعی پهنای‌باند و Watchdog دقیق‌تر:** پاسخ‌های ناقص زیر `Content-Length` رد می‌شوند، تایم‌اوت دست‌دهی سرد `>= 4000ms` می‌ماند، خطای محاسبه سرعت در بسته‌های خرد اصلاح شد و Watchdog با تست پیوسته افت سرعت زیر `64 KB/s` سوییچ فوری را فعال می‌کند.
+> - **🔧 رفع کامل خطاهای XHTTP / Hysteria2 / VMess و هسته ویندوز:** حفظ JSON پارامتر `extra={"xmux":...}` (صفرشدن خطاهای `EOFException`)، رفع نام‌کاربری خالی Hysteria 2 و پارس تک‌پارامتری `vmess://`، بازبارگذاری اتمیک `ReloadCore` بدون جا ماندن Wintun و رفع ریس Pipe/قطع سریع سرویس.
+> - **♻️ نصب بدون حذف روی تمام نسخه‌های قبلی (`2.3.44–2.3.47`):** افزایش `versionCode` اندروید (`4000791`) با چرخش کلید v3 (`Hub VPN ← HotaruNet`) و نسخه پشتیبان Android 7–8؛ تنظیمات ویندوز هم هنگام جایگزینی فایل‌ها حفظ می‌شود.
 
 ### 🪟 دانلود نسخه ویندوز (کامپیوتر و لپ‌تاپ)
 
@@ -63,10 +63,10 @@ HotaruNet به‌صورت کاملاً نیتیو هم برای **ویندوز (
 
 | بسته دانلودی | سیستم‌عامل و معماری | حجم | مشخصات و کد اعتبارسنجی (SHA-256) |
 | --- | --- | --- | --- |
-| [**`HotaruNet_v2.3.47_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_v2.3.47_windows_x64.zip) | **ویندوز ۱۰ و ۱۱ (۶۴ بیتی)** | **۲۴.۵ مگابایت** | **نسخه پرتابل و آماده اجرا** (شامل نرم‌افزار اصلی `HotaruNet.exe`، سرویس پیشرفته TUN، کتابخانه بهینه‌شده Xray-core و درایور رسمی Wintun).<br/>`SHA-256: CC995EB3D69707BFF204317EA66F759DDAFD2962E01369148AC7EE2DE2A307CD` |
+| [**`HotaruNet_v2.3.48_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_v2.3.48_windows_x64.zip) | **ویندوز ۱۰ و ۱۱ (۶۴ بیتی)** | **پرتابل** | **نسخه پرتابل و آماده اجرا** (شامل نرم‌افزار اصلی `HotaruNet.exe`، سرویس پیشرفته TUN، کتابخانه بهینه‌شده Xray-core و درایور رسمی Wintun).<br/>`SHA-256: F991C6EFC6D5BB7E32628D32FECC97138BEE612609CDFF61DF8A52A12A4137BF` |
 
 #### 🚀 راهنمای سریع استفاده در ویندوز:
-1. فایل [**`HotaruNet_v2.3.47_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_v2.3.47_windows_x64.zip) را دانلود کرده و **کل پوشه را کامل از حالت فشرده خارج (Extract) کنید** *(مستقیم از داخل پنجره WinRAR یا فایل ZIP اجرا نکنید تا فایل‌های کنار برنامه شامل `libhotarucore.dll`، `WebView2Loader.dll`، `wintun.dll` و پوشه `assets` به‌درستی بارگذاری شوند)*.
+1. فایل [**`HotaruNet_v2.3.48_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_v2.3.48_windows_x64.zip) را دانلود کرده و **کل پوشه را کامل از حالت فشرده خارج (Extract) کنید** *(مستقیم از داخل پنجره WinRAR یا فایل ZIP اجرا نکنید تا فایل‌های کنار برنامه شامل `libhotarucore.dll`، `WebView2Loader.dll`، `wintun.dll` و پوشه `assets` به‌درستی بارگذاری شوند)*.
 2. روی فایل **`HotaruNet.exe`** کلیک کنید تا اجرا شود.
 3. حالت دلخواه را انتخاب کنید:
    - **System Proxy (پیش‌فرض):** بدون نیاز به دسترسی Administrator فوراً متصل می‌شود و پروکسی سیستم را تنظیم و هنگام خروج ریست می‌کند.
@@ -80,15 +80,16 @@ HotaruNet به‌صورت کاملاً نیتیو هم برای **ویندوز (
 
 ### 📱 دانلود مستقیم نسخه اندروید (APK)
 
-فایل‌های نصبی رسمی و امضاشده (APK) مستقیماً از [**صفحه Releases گیت‌هاب (`v2.3.47`)**](https://github.com/OneForAllHub/HotaruNet/releases/latest):
+فایل‌های نصبی رسمی و امضاشده (APK) مستقیماً از [**صفحه Releases گیت‌هاب (`v2.3.48`)**](https://github.com/OneForAllHub/HotaruNet/releases/latest):
 
 | نام فایل APK | پردازنده / دستگاه هدف | پیشنهاد برای چه گوشی‌هایی؟ |
 | --- | --- | --- |
-| [`HotaruNet_2.3.47_arm64-v8a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_2.3.47_arm64-v8a.apk) | **ARM64 (64 بیتی)** | مناسب برای تمام گوشی‌های جدید سامسونگ، شیائومی و... (توصیه‌شده) |
-| [`HotaruNet_2.3.47_armeabi-v7a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_2.3.47_armeabi-v7a.apk) | **ARMv7 (32 بیتی)** | گوشی‌ها و تبلت‌های قدیمی‌تر |
-| [`HotaruNet_2.3.47_x86_64.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_2.3.47_x86_64.apk) | **x86_64** | شبیه‌سازهای اندروید روی کامپیوتر و کروم‌بوک |
-| [`HotaruNet_2.3.47_x86.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_2.3.47_x86.apk) | **x86** | شبیه‌سازهای ۳۲ بیتی |
-| [`HotaruNet_2.3.47_universal.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_2.3.47_universal.apk) | **همه‌کاره (Universal)** | قابل نصب روی تمام دستگاه‌ها بدون نیاز به دانستن مدل CPU |
+| [`HotaruNet_2.3.48_arm64-v8a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_2.3.48_arm64-v8a.apk) | **ARM64 (64 بیتی)** | مناسب برای تمام گوشی‌های جدید سامسونگ، شیائومی و... (توصیه‌شده) |
+| [`HotaruNet_2.3.48_armeabi-v7a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_2.3.48_armeabi-v7a.apk) | **ARMv7 (32 بیتی)** | گوشی‌ها و تبلت‌های قدیمی‌تر |
+| [`HotaruNet_2.3.48_x86_64.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_2.3.48_x86_64.apk) | **x86_64** | شبیه‌سازهای اندروید روی کامپیوتر و کروم‌بوک |
+| [`HotaruNet_2.3.48_x86.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_2.3.48_x86.apk) | **x86** | شبیه‌سازهای ۳۲ بیتی |
+| [`HotaruNet_2.3.48_universal.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_2.3.48_universal.apk) | **همه‌کاره (Universal)** | قابل نصب روی تمام دستگاه‌ها و آپدیت مستقیم روی ۲.۳.۴۴ تا ۲.۳.۴۷ (اندروید ۹+) |
+| [`HotaruNet_2.3.48_universal_hotarunet_only.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_2.3.48_universal_hotarunet_only.apk) | **همه‌کاره (اندروید ۷ و ۸)** | مخصوص ارتقای نسخه ۲.۳.۴۶ / ۲.۳.۴۷ روی اندروید ۷ و ۸ |
 
 > 💡 هش SHA-256 همهٔ فایل‌ها در صفحهٔ [Releases](https://github.com/OneForAllHub/HotaruNet/releases/latest) قرار دارد و روی اندروید ۷ تا ۱۵ (API 24–35) پشتیبانی می‌شود.
 
@@ -98,7 +99,7 @@ HotaruNet به‌صورت کاملاً نیتیو هم برای **ویندوز (
 
 در هر دو نسخهٔ **ویندوز و اندروید**، سیستم بررسی نسخه جدید به‌صورت هوشمند عمل می‌کند:
 - **بررسی کاملاً بی‌صدا:** هنگام اجرای برنامه و ۱.۵ ثانیه پس از برقراری اتصال، نسخهٔ جدید در پس‌زمینه بدون مصرف پهنای باند اضافی چک می‌شود.
-- **اعلان پنجره‌ای برجسته (Modal Dialog):** به محض اینکه نسخه جدیدی منتشر شود، دقیقاً مشابه اندروید، یک پنجرهٔ مدرن با نمایش تغییرات (`v2.3.46 ➔ v2.3.47`)، لیست بهبودها و دکمهٔ دریافت مستقیم نمایش داده می‌شود.
+- **اعلان پنجره‌ای برجسته (Modal Dialog):** به محض اینکه نسخه جدیدی منتشر شود، دقیقاً مشابه اندروید، یک پنجرهٔ مدرن با نمایش تغییرات (`v2.3.47 ➔ v2.3.48`)، لیست بهبودها و دکمهٔ دریافت مستقیم نمایش داده می‌شود.
 - تا زمانی که نسخهٔ شما به‌روز باشد، برنامه کاملاً ساکت و بدون مزاحمت عمل می‌کند.
 
 ---
@@ -164,7 +165,7 @@ HotaruNet با رابط کاربری اختصاصی و موتور هوشمند *
   3. **`Shadowsocks 2022`** (AEAD با سربار کم و پایداری بالا)
   4. **`VMess + TLS`** (روی WebSocket/TLS با پشتیبانی CDN)
   5. **`Trojan + TLS`** (با ظاهر ترافیک HTTPS عادی)
-- **۳ حالت تونل‌سازی در ویندوز (`v2.3.47`):**
+- **۳ حالت تونل‌سازی در ویندوز (`v2.3.48`):**
   - **پروکسی سیستم (System Proxy):** تنظیم سریع پروکسی مرورگر با قابلیت پاکسازی و بازیابی خودکار ریجستری ویندوز هنگام بستن برنامه.
   - **بدون پروکسی (`No Proxy`):** روشن شدن سرویس محلی `SOCKS5` و `HTTP` روی پورت آزاد بدون دستکاری پروکسی ویندوز، مناسب برای مرورگر، تلگرام، ابزارهای برنامه‌نویسی و تنظیم دستی هر برنامه.
   - **کارت شبکه مجازی Wintun:** تونل‌سازی سراسری و فوق‌سریع در سطح هسته ویندوز برای تمام برنامه‌ها، بازی‌ها و ترمینال.
