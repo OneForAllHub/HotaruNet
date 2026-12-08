@@ -15,7 +15,7 @@
     "Network"
   ],
   "description": {
-    "en": "Autonomous zero-config anti-censorship VPN client (VLESS REALITY, Hysteria 2, Shadowsocks, VMess, Trojan) with RTT-first node selection, 180+ nodes across 24 countries, and automatic failover.",
-    "fa": "کلاینت VPN خودکار و بدون نیاز به کانفیگ (VLESS REALITY، Hysteria 2، Shadowsocks، VMess، Trojan) با انتخاب نود بر اساس RTT واقعی، بیش از ۱۸۰ نود در ۲۴ کشور و تعویض خودکار مسیر."
+    "en": "Autonomous zero-config anti-censorship VPN client (VLESS REALITY, XHTTP, Hysteria 2, Shadowsocks 2022, VMess, Trojan) with empirical bandwidth selection, 220+ verified nodes, instant hot-backup switching, and automatic failover.",
+    "fa": "کلاینت VPN خودکار و بدون نیاز به کانفیگ (VLESS REALITY، XHTTP، Hysteria 2، Shadowsocks 2022، VMess، Trojan) با سنجش سرعت دانلود واقعی، بیش از ۲۲۰ نود سالم، تعویض لحظه‌ای مسیر و فیل‌اوور خودکار."
   }
 }
