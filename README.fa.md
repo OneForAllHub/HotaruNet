@@ -51,10 +51,10 @@ HotaruNet به‌صورت کاملاً نیتیو هم برای **ویندوز (
   </thead>
   <tbody>
     <tr>
-      <td align="center"><img src="assets/screenshots/windows-home-en.png" alt="فیلترشکن ویندوز هوتارو نت v2.3.47 – انتخاب بین System Proxy، No Proxy و Wintun TUN" width="210" /></td>
-      <td align="center"><img src="assets/screenshots/windows-connected-noproxy-fa.png" alt="هوتارو نت ویندوز v2.3.47 متصل در حالت بدون پروکسی با نمایش آی‌پی و پورت کپی‌پذیر" width="210" /></td>
-      <td align="center"><img src="assets/screenshots/windows-connected-noproxy-en.png" alt="HotaruNet Windows v2.3.47 connected in No Proxy mode displaying SOCKS5 and HTTP ports" width="210" /></td>
-      <td align="center"><img src="assets/screenshots/windows-stage-robot-en.png" alt="نمایش ربات متحرک مراحل اتصال هوتارو نت ویندوز v2.3.47" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/windows-home-en.png" alt="فیلترشکن ویندوز هوتارو نت v2.3.48 – انتخاب بین System Proxy، No Proxy و Wintun TUN" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/windows-connected-noproxy-fa.png" alt="هوتارو نت ویندوز v2.3.48 متصل در حالت بدون پروکسی با نمایش آی‌پی و پورت کپی‌پذیر" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/windows-connected-noproxy-en.png" alt="HotaruNet Windows v2.3.48 connected in No Proxy mode displaying SOCKS5 and HTTP ports" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/windows-stage-robot-en.png" alt="نمایش ربات متحرک مراحل اتصال هوتارو نت ویندوز v2.3.48" width="210" /></td>
     </tr>
   </tbody>
 </table>
@@ -63,7 +63,7 @@ HotaruNet به‌صورت کاملاً نیتیو هم برای **ویندوز (
 
 | بسته دانلودی | سیستم‌عامل و معماری | حجم | مشخصات و کد اعتبارسنجی (SHA-256) |
 | --- | --- | --- | --- |
-| [**`HotaruNet_v2.3.48_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_v2.3.48_windows_x64.zip) | **ویندوز ۱۰ و ۱۱ (۶۴ بیتی)** | **پرتابل** | **نسخه پرتابل و آماده اجرا** (شامل نرم‌افزار اصلی `HotaruNet.exe`، سرویس پیشرفته TUN، کتابخانه بهینه‌شده Xray-core و درایور رسمی Wintun).<br/>`SHA-256: F991C6EFC6D5BB7E32628D32FECC97138BEE612609CDFF61DF8A52A12A4137BF` |
+| [**`HotaruNet_v2.3.48_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_v2.3.48_windows_x64.zip) | **ویندوز ۱۰ و ۱۱ (۶۴ بیتی)** | **پرتابل** | **نسخه پرتابل و آماده اجرا** (شامل نرم‌افزار اصلی `HotaruNet.exe`، سرویس پیشرفته TUN، کتابخانه بهینه‌شده Xray-core و درایور رسمی Wintun).<br/>`SHA-256: 0CC8FEA7635A854226A39008EAB41FD058DA8A5C72164DE55AB67932018EC21E` |
 
 #### 🚀 راهنمای سریع استفاده در ویندوز:
 1. فایل [**`HotaruNet_v2.3.48_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_v2.3.48_windows_x64.zip) را دانلود کرده و **کل پوشه را کامل از حالت فشرده خارج (Extract) کنید** *(مستقیم از داخل پنجره WinRAR یا فایل ZIP اجرا نکنید تا فایل‌های کنار برنامه شامل `libhotarucore.dll`، `WebView2Loader.dll`، `wintun.dll` و پوشه `assets` به‌درستی بارگذاری شوند)*.
@@ -141,8 +141,8 @@ HotaruNet به‌صورت کاملاً نیتیو هم برای **ویندوز (
   </thead>
   <tbody>
     <tr>
-      <td align="center"><img src="assets/screenshots/android-stage-fa.png" alt="نمایش ربات متحرک مراحل اتصال در اندروید هوتارو نت v2.3.47 فارسی" width="210" /></td>
-      <td align="center"><img src="assets/screenshots/android-stage-en.png" alt="نمایش ربات متحرک مراحل اتصال در اندروید هوتارو نت v2.3.47 انگلیسی" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/android-stage-fa.png" alt="نمایش ربات متحرک مراحل اتصال در اندروید هوتارو نت v2.3.48 فارسی" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/android-stage-en.png" alt="نمایش ربات متحرک مراحل اتصال در اندروید هوتارو نت v2.3.48 انگلیسی" width="210" /></td>
       <td align="center"><img src="assets/screenshots/about-fa.png" alt="پنجره درباره ما و دکمه ارتباط با سازنده در هوتارو نت فارسی" width="210" /></td>
       <td align="center"><img src="assets/screenshots/about-en.png" alt="پنجره درباره ما و دکمه ارتباط با سازنده در هوتارو نت انگلیسی" width="210" /></td>
     </tr>
