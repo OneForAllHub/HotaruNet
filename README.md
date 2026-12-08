@@ -49,10 +49,10 @@ HotaruNet is available natively for both **Windows (PC/Laptop)** and **Android**
   </thead>
   <tbody>
     <tr>
-      <td align="center"><img src="assets/screenshots/windows-home-en.png" alt="HotaruNet v2.3.47 Windows VPN home screen with System Proxy, No Proxy, and Wintun TUN mode" width="210" /></td>
-      <td align="center"><img src="assets/screenshots/windows-connected-noproxy-en.png" alt="HotaruNet v2.3.47 Windows No Proxy mode showing local SOCKS5 and HTTP proxy ports with copy buttons" width="210" /></td>
-      <td align="center"><img src="assets/screenshots/windows-connected-noproxy-fa.png" alt="اسکرین‌شات ویندوز هوتارو نت v2.3.47 در حالت بدون پروکسی فارسی با نمایش پورت محلی" width="210" /></td>
-      <td align="center"><img src="assets/screenshots/windows-stage-robot-en.png" alt="HotaruNet v2.3.47 Windows 4-stage animated Cyber Robot connection progress" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/windows-home-en.png" alt="HotaruNet v2.3.48 Windows VPN home screen with System Proxy, No Proxy, and Wintun TUN mode" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/windows-connected-noproxy-en.png" alt="HotaruNet v2.3.48 Windows No Proxy mode showing local SOCKS5 and HTTP proxy ports with copy buttons" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/windows-connected-noproxy-fa.png" alt="اسکرین‌شات ویندوز هوتارو نت v2.3.48 در حالت بدون پروکسی فارسی با نمایش پورت محلی" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/windows-stage-robot-en.png" alt="HotaruNet v2.3.48 Windows 4-stage animated Cyber Robot connection progress" width="210" /></td>
     </tr>
   </tbody>
 </table>
@@ -61,7 +61,7 @@ High-performance portable client featuring **3 flexible routing modes**: **Syste
 
 | Release Package | Architecture & OS | Size | Description & SHA-256 Checksum |
 | --- | --- | --- | --- |
-| [**`HotaruNet_v2.3.48_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_v2.3.48_windows_x64.zip) | **Windows 10 / 11 (64-bit)** | **Portable** | **Standalone Portable Archive** (Zero-Install). Includes `HotaruNet.exe`, privileged TUN service, obfuscated Xray-core DLL, and official Wintun driver.<br/>`SHA-256: F991C6EFC6D5BB7E32628D32FECC97138BEE612609CDFF61DF8A52A12A4137BF` |
+| [**`HotaruNet_v2.3.48_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_v2.3.48_windows_x64.zip) | **Windows 10 / 11 (64-bit)** | **Portable** | **Standalone Portable Archive** (Zero-Install). Includes `HotaruNet.exe`, privileged TUN service, obfuscated Xray-core DLL, and official Wintun driver.<br/>`SHA-256: 0CC8FEA7635A854226A39008EAB41FD058DA8A5C72164DE55AB67932018EC21E` |
 
 #### 🚀 Quick Start for Windows:
 1. Download [**`HotaruNet_v2.3.48_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_v2.3.48_windows_x64.zip) and **extract the entire ZIP archive** to a folder first *(do not double-click `HotaruNet.exe` directly inside WinRAR / 7-Zip / ZIP preview, so `libhotarucore.dll`, `WebView2Loader.dll`, `wintun.dll`, and `assets/` load side-by-side)*.
@@ -143,8 +143,8 @@ HotaruNet ships with an instant in-app **`FA / EN`** switcher supporting full **
   </thead>
   <tbody>
     <tr>
-      <td align="center"><img src="assets/screenshots/android-stage-en.png" alt="HotaruNet v2.3.47 Android 4-Stage Animated Robot Connection Screen (English)" width="210" /></td>
-      <td align="center"><img src="assets/screenshots/android-stage-fa.png" alt="HotaruNet v2.3.47 Android 4-Stage Animated Robot Connection Screen (Persian)" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/android-stage-en.png" alt="HotaruNet v2.3.48 Android 4-Stage Animated Robot Connection Screen (English)" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/android-stage-fa.png" alt="HotaruNet v2.3.48 Android 4-Stage Animated Robot Connection Screen (Persian)" width="210" /></td>
       <td align="center"><img src="assets/screenshots/about-en.png" alt="HotaruNet About & Contact Creator Dialog in English" width="210" /></td>
       <td align="center"><img src="assets/screenshots/about-fa.png" alt="HotaruNet About & Contact Creator Dialog in Persian" width="210" /></td>
     </tr>
