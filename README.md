@@ -1,4 +1,4 @@
-﻿<div align="center">
+<div align="center">
 
 <img src="V2rayNG/app/src/main/ic_launcher-web.png" alt="HotaruNet Autonomous VPN Logo" width="112" height="112" />
 
@@ -26,15 +26,15 @@
 
 ---
 
-## 📥 Download Latest Releases (`v2.3.47`)
+## 📥 Download Latest Releases (`v2.3.48`)
 
 HotaruNet is available natively for both **Windows (PC/Laptop)** and **Android**. No subscription URLs, manual config imports, or account registration needed.
 
-> 🆕 **What's New in `v2.3.47`:**
-> - **🎯 RTT-First, Country-Neutral Routing:** On app open and on every Connect, the client re-fetches the feed and ranks routes by the RTT measured on your own connection — no country or continent preference.
-> - **🌍 Bigger, Healthier Pool:** 12 new mirrors, a 5-second 204 probe timeout, and a slow-node grace period grew the live pool to 180+ nodes in 24 countries; a shrink guard keeps the previous feed if a scan finds under 60% of the prior count.
-> - **🧹 Clean Protocol Policy:** Only VLESS (REALITY / Vision / XHTTP / WS), VMess, Trojan, Shadowsocks, and Hysteria 2 are published; WireGuard/WARP, MASQUE, AmneziaWG, and Outline entries are rejected at parse time.
-> - **♻️ In-Place Updates & Windows TUN Fix:** Android builds use APK Signature Scheme v3 key rotation and update directly from 2.3.44/2.3.45/2.3.46; Windows TUN reconnect and Gaming Mode cancel handling are fixed.
+> 🆕 **What's New in `v2.3.48`:**
+> - **⚡ Sub-5s Zero-Stall Route Selection:** Finalist shootout probes on Android & Windows now race cleanly via channels + tight grace windows (`1100–1900ms`) with cooperative cancellation — a single stalled node no longer holds up Connect.
+> - **📈 True Sustained-Speed Probing & Watchdog:** Truncated reads (`< Content-Length`) are strictly rejected, cold-TLS timeouts stay `>= 4000ms`, small-packet burst timing inflation is corrected, and live Watchdog failover tracks sustained drops `< 64 KB/s` across 3 samples.
+> - **🔧 Multi-Protocol Parser & Core Reliability:** Fixed `XHTTP` `extra={"xmux":...}` URI extraction (zero `EOFException`), `Hysteria 2` empty userinfo, single-param `vmess://` URLs, atomic Windows `ReloadCore` teardown, concurrent Named Pipe IPC pre-accept, and non-blocking Android `stopCoreLoop()`.
+> - **♻️ Clean In-Place Upgrades (`2.3.44–2.3.47 → 2.3.48`):** Android builds carry bumped `versionCode` (`4000791`) and APK Signature Scheme v3 key rotation (`Hub VPN → HotaruNet`); Windows preserves DPAPI settings across portable upgrades.
 
 ### 🪟 Download for Windows (PC / Laptop)
 
@@ -61,10 +61,10 @@ High-performance portable client featuring **3 flexible routing modes**: **Syste
 
 | Release Package | Architecture & OS | Size | Description & SHA-256 Checksum |
 | --- | --- | --- | --- |
-| [**`HotaruNet_v2.3.47_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_v2.3.47_windows_x64.zip) | **Windows 10 / 11 (64-bit)** | **24.5 MB** | **Standalone Portable Archive** (Zero-Install). Includes `HotaruNet.exe`, privileged TUN service, obfuscated Xray-core DLL, and official Wintun driver.<br/>`SHA-256: CC995EB3D69707BFF204317EA66F759DDAFD2962E01369148AC7EE2DE2A307CD` |
+| [**`HotaruNet_v2.3.48_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_v2.3.48_windows_x64.zip) | **Windows 10 / 11 (64-bit)** | **Portable** | **Standalone Portable Archive** (Zero-Install). Includes `HotaruNet.exe`, privileged TUN service, obfuscated Xray-core DLL, and official Wintun driver.<br/>`SHA-256: F991C6EFC6D5BB7E32628D32FECC97138BEE612609CDFF61DF8A52A12A4137BF` |
 
 #### 🚀 Quick Start for Windows:
-1. Download [**`HotaruNet_v2.3.47_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_v2.3.47_windows_x64.zip) and **extract the entire ZIP archive** to a folder first *(do not double-click `HotaruNet.exe` directly inside WinRAR / 7-Zip / ZIP preview, so `libhotarucore.dll`, `WebView2Loader.dll`, `wintun.dll`, and `assets/` load side-by-side)*.
+1. Download [**`HotaruNet_v2.3.48_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_v2.3.48_windows_x64.zip) and **extract the entire ZIP archive** to a folder first *(do not double-click `HotaruNet.exe` directly inside WinRAR / 7-Zip / ZIP preview, so `libhotarucore.dll`, `WebView2Loader.dll`, `wintun.dll`, and `assets/` load side-by-side)*.
 2. Run **`HotaruNet.exe`**.
 3. Choose your mode:
    - **System Proxy Mode** (Default): Works immediately without Administrator rights. Automatically configures and restores Windows system proxy.
@@ -78,15 +78,16 @@ High-performance portable client featuring **3 flexible routing modes**: **Syste
 
 ### 📱 Download for Android (Smartphones & Tablets)
 
-Official signed APK packages directly from [**GitHub Releases (`v2.3.47`)**](https://github.com/OneForAllHub/HotaruNet/releases/latest):
+Official signed APK packages directly from [**GitHub Releases (`v2.3.48`)**](https://github.com/OneForAllHub/HotaruNet/releases/latest):
 
 | File Name | Target Devices / CPU Architecture | Recommended For |
 | --- | --- | --- |
-| [`HotaruNet_2.3.47_arm64-v8a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_2.3.47_arm64-v8a.apk) | **ARM64 (64-bit)** | Almost all modern Android smartphones (Recommended) |
-| [`HotaruNet_2.3.47_armeabi-v7a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_2.3.47_armeabi-v7a.apk) | **ARMv7 (32-bit)** | Older Android phones & tablets |
-| [`HotaruNet_2.3.47_x86_64.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_2.3.47_x86_64.apk) | **x86_64** | Chromebooks & PC Android emulators |
-| [`HotaruNet_2.3.47_x86.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_2.3.47_x86.apk) | **x86** | Legacy 32-bit x86 emulators |
-| [`HotaruNet_2.3.47_universal.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.47/HotaruNet_2.3.47_universal.apk) | **Universal (All ABIs)** | Unsure which CPU your phone uses |
+| [`HotaruNet_2.3.48_arm64-v8a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_2.3.48_arm64-v8a.apk) | **ARM64 (64-bit)** | Almost all modern Android smartphones (Recommended) |
+| [`HotaruNet_2.3.48_armeabi-v7a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_2.3.48_armeabi-v7a.apk) | **ARMv7 (32-bit)** | Older Android phones & tablets |
+| [`HotaruNet_2.3.48_x86_64.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_2.3.48_x86_64.apk) | **x86_64** | Chromebooks & PC Android emulators |
+| [`HotaruNet_2.3.48_x86.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_2.3.48_x86.apk) | **x86** | Legacy 32-bit x86 emulators |
+| [`HotaruNet_2.3.48_universal.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_2.3.48_universal.apk) | **Universal (All ABIs)** | Unsure which CPU your phone uses (Android 9+ updates directly from 2.3.44–2.3.47) |
+| [`HotaruNet_2.3.48_universal_hotarunet_only.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_2.3.48_universal_hotarunet_only.apk) | **Universal (Android 7–8 upgrade)** | Updating from 2.3.46 / 2.3.47 on Android 7.0–8.1 devices |
 
 > 💡 All release packages carry SHA-256 verification checksums on the [Releases page](https://github.com/OneForAllHub/HotaruNet/releases/latest) and work out-of-the-box on Android 7.0 through Android 15 (API 24–35).
 
@@ -166,7 +167,7 @@ HotaruNet combines a **Zero-Config Cyber-Anime UI** with an **Autonomous Multi-S
   3. **`Shadowsocks 2022`** (AEAD, low overhead, steady throughput)
   4. **`VMess + TLS`** (WebSocket/TLS with CDN support)
   5. **`Trojan + TLS`** (looks like ordinary HTTPS traffic)
-- **Three Windows Routing Modes (`v2.3.47`):**
+- **Three Windows Routing Modes (`v2.3.48`):**
   - **System Proxy Mode:** Fast HTTP/SOCKS system proxy toggle with safe automatic registry cleanup on exit.
   - **No Proxy Mode (`SOCKS5` + `HTTP` Local Ports):** Runs the tunnel strictly on conflict-free local ports (`127.0.0.1:10808/10809` or next free port) without modifying Windows system proxy settings, with 1-click copy badges for browsers, IDEs, or CLI tools.
   - **Wintun TUN Adapter Mode:** Full kernel-level network tunneling utilizing the official signed Wintun driver.
@@ -205,7 +206,7 @@ HotaruNet combines a **Zero-Config Cyber-Anime UI** with an **Autonomous Multi-S
 
 <details>
 <summary><b>Which APK file should I download for my Android phone?</b></summary>
-<p>Most phones from the last 7+ years use <code>HotaruNet_2.3.47_arm64-v8a.apk</code>. If you are unsure or installing across multiple devices, choose <code>HotaruNet_2.3.47_universal.apk</code>.</p>
+<p>Most phones from the last 7+ years use <code>HotaruNet_2.3.48_arm64-v8a.apk</code>. If you are unsure or installing across multiple devices, choose <code>HotaruNet_2.3.48_universal.apk</code> (or <code>HotaruNet_2.3.48_universal_hotarunet_only.apk</code> if updating from 2.3.46/2.3.47 on Android 7–8).</p>
 </details>
 
 <details>
