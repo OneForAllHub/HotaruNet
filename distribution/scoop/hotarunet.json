@@ -6,7 +6,7 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.48/HotaruNet_v2.3.48_windows_x64.zip",
-            "hash": "f991c6efc6d5bb7e32628d32fecc97138bee612609cdff61df8a52a12a4137bf"
+            "hash": "0cc8fea7635a854226a39008eab41fd058da8a5c72164de55ab67932018ec21e"
         }
     },
     "bin": "HotaruNet.exe",
