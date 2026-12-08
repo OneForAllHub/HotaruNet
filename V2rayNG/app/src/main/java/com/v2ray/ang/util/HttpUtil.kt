@@ -243,6 +243,7 @@ object HttpUtil {
         followRedirects: Boolean
     ): OkHttpClient {
         val builder = OkHttpClient.Builder()
+            .dns(HotaruDns)
             .connectTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
             .followRedirects(followRedirects)

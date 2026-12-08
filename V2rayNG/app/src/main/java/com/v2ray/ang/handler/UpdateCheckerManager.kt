@@ -1,6 +1,8 @@
 ﻿package com.v2ray.ang.handler
 
+import android.content.pm.PackageManager
 import android.os.Build
+import com.v2ray.ang.AngApplication
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.dto.CheckUpdateResult
@@ -12,10 +14,59 @@ import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.net.URI
+import java.security.MessageDigest
 
 object UpdateCheckerManager {
     private const val FALLBACK_REPO_URL = "https://github.com/OneForAllHub/HotaruNet"
     private const val FALLBACK_API_URL = "https://api.github.com/repos/OneForAllHub/HotaruNet/releases"
+    private const val HOTARUNET_CERT_SHA256 =
+        "849cfe776cfab326de249558d7e25a661c21d8e606edee857e378b1b8d579f73"
+
+    internal fun isPermittedReleasePageUrl(
+        rawUrl: String,
+        repoUrl: String = FALLBACK_REPO_URL,
+    ): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it.isISOControl() }) return false
+        val uri = runCatching { URI(trimmed).normalize() }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (!uri.userInfo.isNullOrEmpty() || uri.rawUserInfo != null) return false
+        val host = uri.host?.lowercase() ?: return false
+        val rawPath = uri.rawPath.orEmpty()
+        if (rawPath.contains("..") || rawPath.contains("\\")) return false
+
+        val repoCandidates = listOf(repoUrl, FALLBACK_REPO_URL)
+            .mapNotNull { candidate -> runCatching { URI(candidate.trim()).normalize() }.getOrNull() }
+            .filter { it.scheme.equals("https", ignoreCase = true) && it.host != null }
+
+        return repoCandidates.any { base ->
+            val baseHost = base.host?.lowercase() ?: return@any false
+            val basePath = base.path.orEmpty().trimEnd('/')
+            val targetPath = uri.path.orEmpty()
+            host == baseHost &&
+                (targetPath == basePath || targetPath.startsWith("$basePath/"))
+        }
+    }
+
+    private fun preferHotaruNetOnlyForCurrentDevice(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) return false
+        return runCatching {
+            val ctx = AngApplication.application
+            @Suppress("DEPRECATION")
+            val pkgInfo = ctx.packageManager.getPackageInfo(
+                ctx.packageName,
+                PackageManager.GET_SIGNATURES,
+            )
+            @Suppress("DEPRECATION")
+            val sigs = pkgInfo.signatures ?: return@runCatching false
+            val md = MessageDigest.getInstance("SHA-256")
+            sigs.any { sig ->
+                val hex = md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+                hex.equals(HOTARUNET_CERT_SHA256, ignoreCase = true)
+            }
+        }.getOrDefault(false)
+    }
 
     suspend fun checkForUpdateSilently(includePreRelease: Boolean = false): CheckUpdateResult =
         withContext(Dispatchers.IO) {
@@ -78,17 +129,30 @@ object UpdateCheckerManager {
 
         val latestVersion = normalizeVersionTag(latestRelease.tagName)
         val repoUrl = AppConfig.APP_URL.ifBlank { FALLBACK_REPO_URL }
-        val releasePageUrl = latestRelease.htmlUrl.ifBlank { repoUrl.concatUrl("releases/latest") }
+        val releasePageUrl = latestRelease.htmlUrl
+            .takeIf { isPermittedReleasePageUrl(it, repoUrl) }
+            ?: repoUrl.concatUrl("releases/latest")
 
         return if (compareVersions(latestVersion, currentVersion) > 0) {
             val abi = runCatching { Build.SUPPORTED_ABIS.firstOrNull() }.getOrNull().orEmpty().ifBlank { "universal" }
-            val downloadUrl = getDownloadUrl(latestRelease, abi) ?: releasePageUrl
+            val preferHotaruOnly = preferHotaruNetOnlyForCurrentDevice()
+            val selectedAsset = selectDownloadAsset(latestRelease, abi, preferHotaruOnly)
+            val permittedDownloadUrl = selectedAsset?.browserDownloadUrl
+                ?.takeIf { HotaruApkUpdater.isPermittedDownloadUrl(it) }
+            val expectedSha256 = if (permittedDownloadUrl != null) {
+                HotaruApkUpdater.normalizeSha256Hex(selectedAsset.digest)
+                    ?: extractSha256FromReleaseBody(latestRelease.body, selectedAsset.name)
+            } else {
+                null
+            }
+            val downloadUrl = permittedDownloadUrl ?: releasePageUrl
             LogUtil.i(AppConfig.TAG, "Found new version: $latestVersion (current: $currentVersion)")
             CheckUpdateResult(
                 hasUpdate = true,
                 latestVersion = latestVersion,
                 releaseNotes = latestRelease.body,
                 downloadUrl = downloadUrl,
+                expectedSha256 = expectedSha256,
                 releasePageUrl = releasePageUrl,
                 isPreRelease = latestRelease.prerelease,
                 checkedOk = true,
@@ -96,6 +160,14 @@ object UpdateCheckerManager {
         } else {
             CheckUpdateResult(hasUpdate = false, checkedOk = true)
         }
+    }
+
+    internal fun extractSha256FromReleaseBody(body: String, assetName: String): String? {
+        if (body.isBlank() || assetName.isBlank()) return null
+        val escapedName = Regex.escape(assetName)
+        val rx = Regex("""([0-9a-fA-F]{64})\s+\*?$escapedName\b""")
+        val match = rx.find(body) ?: return null
+        return HotaruApkUpdater.normalizeSha256Hex(match.groupValues[1])
     }
 
     internal fun normalizeVersionTag(raw: String): String {
@@ -116,7 +188,11 @@ object UpdateCheckerManager {
         return 0
     }
 
-    private fun getDownloadUrl(release: GitHubRelease, abi: String): String? {
+    internal fun selectDownloadAsset(
+        release: GitHubRelease,
+        abi: String,
+        preferHotaruNetOnly: Boolean = false,
+    ): GitHubRelease.Asset? {
         val fDroid = "fdroid"
         val assets = release.assets
         if (assets.isEmpty()) return null
@@ -128,10 +204,24 @@ object UpdateCheckerManager {
             assets.filter { !it.name.contains(fDroid, ignoreCase = true) }
         }.ifEmpty { assets }
 
-        val abiAsset = channelFiltered.firstOrNull { it.name.contains(abi, ignoreCase = true) }
-            ?: channelFiltered.firstOrNull { it.name.contains("universal", ignoreCase = true) }
-            ?: channelFiltered.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
+        if (preferHotaruNetOnly) {
+            val hotaruOnly = channelFiltered.firstOrNull {
+                it.name.contains("hotarunet_only", ignoreCase = true) &&
+                    it.name.endsWith(".apk", ignoreCase = true)
+            }
+            if (hotaruOnly != null) return hotaruOnly
+        }
 
-        return abiAsset?.browserDownloadUrl
+        val primaryFiltered = channelFiltered.filter {
+            !it.name.contains("hotarunet_only", ignoreCase = true)
+        }.ifEmpty { channelFiltered }
+
+        return primaryFiltered.firstOrNull {
+            it.name.contains(abi, ignoreCase = true) && it.name.endsWith(".apk", ignoreCase = true)
+        }
+            ?: primaryFiltered.firstOrNull {
+                it.name.contains("universal", ignoreCase = true) && it.name.endsWith(".apk", ignoreCase = true)
+            }
+            ?: primaryFiltered.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
     }
 }

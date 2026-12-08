@@ -62,6 +62,7 @@ object AppConfig {
     const val PREF_FIRST_RUN_LANGUAGE_CHOSEN = "pref_first_run_language_chosen"
     const val PREF_FIRST_CONNECT_GUIDE_SHOWN = "pref_first_connect_guide_shown"
     const val PREF_HOTARU_LAST_WINNER_GUID = "pref_hotaru_last_winner_guid"
+    const val PREF_HOTARU_GAMING_MODE = "pref_hotaru_gaming_mode"
     const val PREF_HOTARU_LIVE_DOWN_BYTES = "pref_hotaru_live_down_bytes"
     const val PREF_HOTARU_LIVE_UP_BYTES = "pref_hotaru_live_up_bytes"
     const val PREF_HOTARU_LIVE_START_ELAPSED_MS = "pref_hotaru_live_start_elapsed_ms"
@@ -155,19 +156,17 @@ object AppConfig {
     // HotaruNet Zero-Leak Encrypted Subscription Constants
     const val HOTARU_SUB_ID = "hotarunet_cloud_sub"
     const val HOTARU_SUB_MARKER_URL = "https://hotarunet.internal/cloud-feed"
-    // The feed lives in a PRIVATE repository and is read through the GitHub
-    // Contents API with a read-only token, so it is not world-readable the way
-    // the old public jsDelivr URL was. The JSON response carries the blob
-    // base64-encoded in its `content` field.
+    // The feed is served by the public, Iran-accessible jsDelivr/raw GitHub CDN.
+    // It is AES-encrypted; the client only needs the public URL and the feed
+    // decryption key, never a GitHub token.
     val HOTARU_SUB_URL: String get() = HotaruCrypto.getSubUrl()
-    const val HOTARU_FEED_API_VERSION = "2022-11-28"
     val HOTARU_AES_KEY_B64: String get() = HotaruCrypto.getAesKeyB64()
 
     /**
-     * Read-only token for the private feed repository, resolved dynamically from
-     * the native vault (`libhotaruguard.so`) and never baked into BuildConfig/DEX.
+     * Legacy unused vault slot. The public jsDelivr/raw feed needs no client
+     * token; the native slot is kept so the vault layout stays stable.
      */
-    val HOTARU_FEED_TOKEN: String get() = HotaruCrypto.getFeedToken()
+    val HOTARU_FEED_SECRET: String get() = HotaruCrypto.getFeedSecret()
 
     //    const val IP_API_URL = "https://speed.cloudflare.com/meta"
     const val IP_API_URL = "https://api.ip.sb/geoip"

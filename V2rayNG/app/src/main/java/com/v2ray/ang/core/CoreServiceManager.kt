@@ -42,6 +42,8 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import libv2ray.CoreCallbackHandler
@@ -63,6 +65,12 @@ object CoreServiceManager {
     private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val watchdogWakeupSignal = Channel<Unit>(Channel.CONFLATED)
     private var smartWatchdogJob: Job? = null
+    private var handoverRecoveryJob: Job? = null
+
+    @Volatile
+    private var isHandoverRecovery = false
+    @Volatile
+    private var fastFailoverPending = false
 
     @Volatile
     private var isReloading = false
@@ -88,6 +96,7 @@ object CoreServiceManager {
 
     private val connectionGeneration = AtomicLong()
     private val lifecycleLock = Any()
+    private val failoverMutex = Mutex()
     @Volatile private var runningGuid: String? = null
     @Volatile private var isStopping = false
     @Volatile var currentLivePingMs: Long = 0L
@@ -111,6 +120,8 @@ object CoreServiceManager {
      * @return True if the service is running, false otherwise.
      */
     fun isRunning() = coreController.isRunning
+
+    fun getRunningGuid(): String? = runningGuid
 
     /**
      * Gets the name of the currently running server.
@@ -158,6 +169,10 @@ object CoreServiceManager {
         isStopping = false
         isUpstreamLost = false
         forceImmediateHealthCheck = false
+        handoverRecoveryJob?.cancel()
+        handoverRecoveryJob = null
+        isHandoverRecovery = false
+        fastFailoverPending = true
         lastHealthyProbeElapsedMs = android.os.SystemClock.elapsedRealtime()
         connectionGeneration.incrementAndGet()
         currentVpnInterface = vpnInterface
@@ -200,6 +215,7 @@ object CoreServiceManager {
             error("Core failed to start")
         }
         runningGuid = guid
+        fastFailoverPending = true
 
         if (browserDialer != null) {
             browserDialer!!.stop()
@@ -239,6 +255,10 @@ object CoreServiceManager {
         runningGuid = null
         smartWatchdogJob?.cancel()
         smartWatchdogJob = null
+        handoverRecoveryJob?.cancel()
+        handoverRecoveryJob = null
+        isHandoverRecovery = false
+        fastFailoverPending = false
         connectionTestScope.coroutineContext.cancelChildren()
         val service = getService() ?: return false
 
@@ -247,23 +267,17 @@ object CoreServiceManager {
         currentVpnInterface = null
 
         val finalSessionBytes = runCatching { NotificationManager.currentSessionTrafficBytes() }.getOrDefault(0L)
-        val socksPort = runCatching { SettingsManager.getSocksPort() }.getOrDefault(0)
         if (isRunning()) {
-            watchdogScope.launch {
-                runCatching { HotaruCommunityCounter.onDaemonVpnStopping(finalSessionBytes, socksPort) }
-                synchronized(lifecycleLock) {
-                    if (connectionGeneration.get() != stopGeneration || !isStopping) return@synchronized
-                    try {
-                        coreController.stopLoop()
-                    } catch (e: Exception) {
-                        LogUtil.e(AppConfig.TAG, "StartCore-Manager: mode=shared phase=stop operation=stopLoop", e)
-                    }
+            synchronized(lifecycleLock) {
+                try {
+                    coreController.stopLoop()
+                } catch (e: Exception) {
+                    LogUtil.e(AppConfig.TAG, "StartCore-Manager: mode=shared phase=stop operation=stopLoop", e)
                 }
             }
-        } else {
-            watchdogScope.launch {
-                runCatching { HotaruCommunityCounter.onDaemonVpnStopping(finalSessionBytes, 0) }
-            }
+        }
+        watchdogScope.launch {
+            runCatching { HotaruCommunityCounter.onDaemonVpnStopping(finalSessionBytes, 0) }
         }
 
         // Close existing browser dialer
@@ -321,6 +335,7 @@ object CoreServiceManager {
                         minGapMs = 5_000L,
                     )
                     wakeWatchdogNow(triggerImmediateCheck = true)
+                    startHandoverRecovery(service)
                 }
             },
             onNetworkLost = {
@@ -331,11 +346,122 @@ object CoreServiceManager {
         monitor.register()
     }
 
+    private suspend fun verifyTunnelHealthAfterSwitch(
+        port: Int,
+        activeGuid: String?,
+        service: Service,
+    ): Boolean {
+        var probe = HotaruTunnelProbe.connectivity(port)
+        if (probe.code != 204) {
+            delay(400L)
+            probe = HotaruTunnelProbe.connectivity(port)
+        }
+        if (probe.code != 204) return false
+
+        var tp = HotaruTunnelProbe.throughput(port)
+        if (HotaruHealthPolicy.isPostConnectStalled(tp.validPayload, tp.bytes)) {
+            delay(350L)
+            tp = HotaruTunnelProbe.throughput(port)
+        }
+        if (HotaruHealthPolicy.isPostConnectStalled(tp.validPayload, tp.bytes)) {
+            if (!activeGuid.isNullOrBlank()) {
+                HotaruSmartEngine.recordThroughput(service, activeGuid, 0, tp.elapsedMs)
+            }
+            return false
+        }
+        if (!activeGuid.isNullOrBlank()) {
+            HotaruSmartEngine.recordThroughput(service, activeGuid, tp.bytes, tp.elapsedMs)
+        }
+        return true
+    }
+
+    /**
+     * After an upstream handover/restore, verify the live tunnel immediately.
+     * If the previous node did not survive the network change, switch to the
+     * next verified node on the new network at once; only fall back to a full
+     * Smart scan when there is no verified alternative.
+     */
+    private fun startHandoverRecovery(service: Service) {
+        handoverRecoveryJob?.cancel()
+        handoverRecoveryJob = watchdogScope.launch {
+            isHandoverRecovery = true
+            try {
+                delay(350L)
+                if (isStopping || !isRunning()) return@launch
+                val port = SettingsManager.getSocksPort()
+                if (verifyTunnelHealthAfterSwitch(port, runningGuid, service)) {
+                    LogUtil.i(AppConfig.TAG, "Handover recovery: current tunnel passed 204 + throughput check")
+                    return@launch
+                }
+
+                LogUtil.w(AppConfig.TAG, "Handover recovery: current tunnel failed probe/throughput; selecting next node")
+                failoverMutex.withLock {
+                    if (isStopping || !isRunning()) return@withLock
+                    val failed = runningGuid
+                    val switched = HotaruSmartEngine.switchToNextVerifiedServer(service, failed)
+                    if (switched != null) {
+                        val reloaded = synchronized(lifecycleLock) {
+                            if (!isStopping && isRunning() && runningGuid == failed) {
+                                MmkvManager.setSelectServer(switched.guid)
+                                reloadCore(suppressFailureBroadcast = true)
+                            } else false
+                        }
+                        if (reloaded) {
+                            wakeWatchdogNow(triggerImmediateCheck = false)
+                            delay(450L)
+                            if (!verifyTunnelHealthAfterSwitch(port, switched.guid, service)) {
+                                HotaruSmartEngine.blacklistServer(switched.guid)
+                                val next = HotaruSmartEngine.switchToNextVerifiedServer(service, switched.guid)
+                                if (next != null) {
+                                    synchronized(lifecycleLock) {
+                                        if (!isStopping && isRunning()) {
+                                            MmkvManager.setSelectServer(next.guid)
+                                            reloadCore(suppressFailureBroadcast = true)
+                                        } else false
+                                    }
+                                } else {
+                                    val picked = HotaruSmartEngine.selectBestServer(service, forceRescan = true)
+                                    if (picked != null) {
+                                        synchronized(lifecycleLock) {
+                                            if (!isStopping && isRunning()) {
+                                                MmkvManager.setSelectServer(picked.guid)
+                                                reloadCore(suppressFailureBroadcast = true)
+                                            } else false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val picked = HotaruSmartEngine.selectBestServer(service, forceRescan = true)
+                        if (picked != null) {
+                            synchronized(lifecycleLock) {
+                                if (!isStopping && isRunning()) {
+                                    MmkvManager.setSelectServer(picked.guid)
+                                    reloadCore(suppressFailureBroadcast = true)
+                                } else false
+                            }
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "Handover recovery failed: ${e.message}", e)
+            } finally {
+                isHandoverRecovery = false
+                wakeWatchdogNow(triggerImmediateCheck = true)
+            }
+        }
+    }
+
     private fun startSmartWatchdog(service: Service) {
         smartWatchdogJob?.cancel()
         smartWatchdogJob = watchdogScope.launch {
             var observedGeneration = -1L
             var lastThroughputMs = 0L
+            var lastPrewarmMs = 0L
+            var genStartedMs = android.os.SystemClock.elapsedRealtime()
             var failures = 0
             var slowSamples = 0
             var lastSwitchMs = 0L
@@ -345,6 +471,10 @@ object CoreServiceManager {
             while (!isStopping) {
                 if (isReloading) {
                     waitForWatchdogStep(1000L)
+                    continue
+                }
+                if (isHandoverRecovery) {
+                    waitForWatchdogStep(500L)
                     continue
                 }
                 if (!isRunning()) break
@@ -365,6 +495,8 @@ object CoreServiceManager {
                 if (observedGeneration != generation) {
                     observedGeneration = generation
                     lastThroughputMs = 0L
+                    lastPrewarmMs = 0L
+                    genStartedMs = android.os.SystemClock.elapsedRealtime()
                     failures = 0
                     slowSamples = 0
                     consecutiveNullSwitches = 0
@@ -374,7 +506,26 @@ object CoreServiceManager {
 
                 val port = SettingsManager.getSocksPort()
                 var connectivity = HotaruTunnelProbe.connectivity(port)
-                if (connectivity.code != 204 && isWakeOrRestoreCheck && HotaruSmartEngine.hasPhysicalInternet(service)) {
+                val fastFailoverAttempt = fastFailoverPending
+                val isInitialPostConnectCheck = fastFailoverAttempt
+                if (fastFailoverAttempt) {
+                    if (connectivity.code == 204) {
+                        fastFailoverPending = false
+                    } else {
+                        // A freshly launched/reloaded core gets one short second chance,
+                        // then fails over immediately instead of waiting for 3 slow cycles.
+                        delay(350L)
+                        connectivity = HotaruTunnelProbe.connectivity(port)
+                        if (connectivity.code == 204) {
+                            fastFailoverPending = false
+                        } else {
+                            failures = 3
+                            fastFailoverPending = false
+                            LogUtil.w(AppConfig.TAG, "StartCore-Manager: fresh tunnel failed 2 probes; forcing immediate failover")
+                        }
+                    }
+                }
+                if (connectivity.code != 204 && isWakeOrRestoreCheck && !fastFailoverAttempt && HotaruSmartEngine.hasPhysicalInternet(service)) {
                     // CGNAT or deep Doze often drops long-idle TCP/QUIC sockets silently; flush core once before blaming the node.
                     val reloadedForWake = synchronized(lifecycleLock) {
                         if (HotaruHealthPolicy.isCurrent(guid, generation, runningGuid, connectionGeneration.get()) &&
@@ -400,10 +551,21 @@ object CoreServiceManager {
                 val activeGen = connectionGeneration.get()
                 val throughputDue = (lastThroughputMs == 0L || now - lastThroughputMs >= HotaruHealthPolicy.THROUGHPUT_INTERVAL_MS ||
                     (isWakeOrRestoreCheck && now - lastThroughputMs >= 15_000L)) && (connectivity.code == 204)
-                val payload = if (throughputDue) HotaruTunnelProbe.throughput(port) else null
+                var payload = if (throughputDue) HotaruTunnelProbe.throughput(port) else null
                 ensureActive()
                 if (!HotaruHealthPolicy.isCurrent(activeGuid, activeGen, runningGuid, connectionGeneration.get()) ||
                     isReloading || isStopping || !isRunning()) continue
+
+                if (isInitialPostConnectCheck && connectivity.code == 204 && payload != null &&
+                    HotaruHealthPolicy.isPostConnectStalled(payload.validPayload, payload.bytes) &&
+                    HotaruSmartEngine.hasPhysicalInternet(service)
+                ) {
+                    delay(350L)
+                    payload = HotaruTunnelProbe.throughput(port)
+                    ensureActive()
+                    if (!HotaruHealthPolicy.isCurrent(activeGuid, activeGen, runningGuid, connectionGeneration.get()) ||
+                        isReloading || isStopping || !isRunning()) continue
+                }
 
                 if (isUpstreamLost || !HotaruSmartEngine.hasPhysicalInternet(service)) {
                     failures = 0
@@ -412,7 +574,9 @@ object CoreServiceManager {
                     continue
                 }
 
-                val reachable = connectivity.code == 204 || payload?.validPayload == true
+                val postConnectStalled = isInitialPostConnectCheck && connectivity.code == 204 &&
+                    payload != null && HotaruHealthPolicy.isPostConnectStalled(payload.validPayload, payload.bytes)
+                val reachable = !postConnectStalled && (connectivity.code == 204 || payload?.validPayload == true)
                 if (reachable) {
                     failures = 0
                     consecutiveNullSwitches = 0
@@ -446,14 +610,33 @@ object CoreServiceManager {
                             LogUtil.i("HotaruSmartWatchdog", "mode=shared guid=$activeGuid searchStatus=${search.code} restricted=${search.restricted}; destination restriction alone never triggers failover")
                         }
                     }
+                    val prewarmDelay = if (HotaruSmartEngine.peekHotBackupCount() < 2) 1_500L else 10_000L
+                    val prewarmDue = (now - genStartedMs >= prewarmDelay) &&
+                        (lastPrewarmMs == 0L || now - lastPrewarmMs >= 75_000L)
+                    if (prewarmDue && !isReloading && !isStopping && isRunning() && HotaruSmartEngine.hasPhysicalInternet(service)) {
+                        lastPrewarmMs = now
+                        watchdogScope.launch(Dispatchers.IO) {
+                            runCatching {
+                                HotaruSmartEngine.prewarmHotBackupQueue(service, activeGuid)
+                            }
+                        }
+                    }
                 } else {
-                    failures++
-                    LogUtil.w("HotaruSmartWatchdog", "mode=shared guid=$activeGuid phase=probe independent failures=$failures")
+                    val stalledPayload = payload
+                    if (postConnectStalled) {
+                        lastThroughputMs = now
+                        HotaruSmartEngine.recordThroughput(service, activeGuid, 0, stalledPayload.elapsedMs)
+                        failures = 3
+                        LogUtil.w("HotaruSmartWatchdog", "mode=shared guid=$activeGuid phase=post-connect-throughput bytes=${stalledPayload.bytes} valid=${stalledPayload.validPayload}; forcing immediate failover")
+                    } else {
+                        failures++
+                        LogUtil.w("HotaruSmartWatchdog", "mode=shared guid=$activeGuid phase=probe independent failures=$failures")
+                    }
                 }
                 ensureActive()
                 // A healthy route stays connected. Failover when consecutive independent failures occur (failures >= 3)
                 // or if live throughput persistently degrades/stalls (slowSamples >= 3).
-                if (now - lastSwitchMs > 180_000L) {
+                if (now - lastSwitchMs > 180_000L && slowSamples == 0 && failures == 0) {
                     slowRouteSwitches = 0
                 }
                 val actionableSlowSamples = if (HotaruHealthPolicy.mayExploreSlowAlternative(slowRouteSwitches)) slowSamples else 0
@@ -462,36 +645,90 @@ object CoreServiceManager {
                     HotaruSmartEngine.hasPhysicalInternet(service)) {
                     var coreLeftDead = false
                     var switchedSucceeded = false
-                    synchronized(lifecycleLock) {
-                        if (HotaruHealthPolicy.isCurrent(activeGuid, activeGen, runningGuid, connectionGeneration.get()) &&
-                            !isReloading && !isStopping && isRunning() && HotaruSmartEngine.hasPhysicalInternet(service)) {
-                            val switched = HotaruSmartEngine.switchToNextVerifiedServer(service, activeGuid)
-                            if (switched != null) {
-                                consecutiveNullSwitches = 0
-                                if (failures < 3) slowRouteSwitches++ else slowRouteSwitches = 0
-                                lastSwitchMs = android.os.SystemClock.elapsedRealtime()
-                                slowSamples = 0
-                                failures = 0
-                                val reloaded = reloadCore()
-                                switchedSucceeded = reloaded
-                                android.util.Log.w("HotaruSmartWatchdog", "mode=shared phase=failover guid=${switched.guid} reloaded=$reloaded slowSwitches=$slowRouteSwitches")
-                                if (!reloaded && !isStopping && !isRunning()) {
-                                    // Never trap the device behind an open TUN interface with a dead core; try one immediate backup before clean stop.
-                                    HotaruSmartEngine.blacklistServer(switched.guid)
-                                    val backup = HotaruSmartEngine.switchToNextVerifiedServer(service, switched.guid)
-                                    val backupReloaded = if (backup != null && !isStopping) {
-                                        MmkvManager.setSelectServer(backup.guid)
-                                        tryForceLaunchReload(service)
-                                    } else {
-                                        false
-                                    }
-                                    switchedSucceeded = backupReloaded
-                                    android.util.Log.w("HotaruSmartWatchdog", "mode=shared phase=failover-recovery backup=${backup?.guid} reloaded=$backupReloaded")
-                                    coreLeftDead = !backupReloaded && !isStopping && !isRunning()
-                                }
-                            } else {
-                                consecutiveNullSwitches++
+                    var needsFreshRescan = false
+                    if (failoverMutex.tryLock()) {
+                        try {
+                            val canProceed = synchronized(lifecycleLock) {
+                                HotaruHealthPolicy.isCurrent(activeGuid, activeGen, runningGuid, connectionGeneration.get()) &&
+                                    !isReloading && !isStopping && isRunning() && HotaruSmartEngine.hasPhysicalInternet(service)
                             }
+                            if (canProceed) {
+                                // Run candidate probing OUTSIDE lifecycleLock so user Disconnect/Handover never blocks.
+                                val switched = HotaruSmartEngine.popHotBackupForInstantSwitch(service, activeGuid)
+                                    ?: HotaruSmartEngine.switchToNextVerifiedServer(service, activeGuid)
+                                if (switched != null) {
+                                    consecutiveNullSwitches = 0
+                                    if (failures < 3) slowRouteSwitches++ else slowRouteSwitches = 0
+                                    lastSwitchMs = android.os.SystemClock.elapsedRealtime()
+                                    slowSamples = 0
+                                    failures = 0
+                                    val reloaded = synchronized(lifecycleLock) {
+                                        if (HotaruHealthPolicy.isCurrent(activeGuid, activeGen, runningGuid, connectionGeneration.get()) &&
+                                            !isReloading && !isStopping && isRunning()) {
+                                            MmkvManager.setSelectServer(switched.guid)
+                                            reloadCore(suppressFailureBroadcast = true)
+                                        } else false
+                                    }
+                                    switchedSucceeded = reloaded
+                                    android.util.Log.w("HotaruSmartWatchdog", "mode=shared phase=failover guid=${switched.guid} reloaded=$reloaded slowSwitches=$slowRouteSwitches")
+                                    if (reloaded) {
+                                        lastPrewarmMs = lastSwitchMs
+                                        watchdogScope.launch(Dispatchers.IO) {
+                                            runCatching {
+                                                HotaruSmartEngine.prewarmHotBackupQueue(service, switched.guid)
+                                            }
+                                        }
+                                    }
+                                    if (!reloaded && !isStopping && !isRunning()) {
+                                        // Never trap the device behind an open TUN interface with a dead core; try one immediate backup before clean stop.
+                                        HotaruSmartEngine.blacklistServer(switched.guid)
+                                        val backup = HotaruSmartEngine.switchToNextVerifiedServer(service, switched.guid)
+                                        val backupReloaded = if (backup != null && !isStopping) {
+                                            synchronized(lifecycleLock) {
+                                                if (!isStopping) {
+                                                    MmkvManager.setSelectServer(backup.guid)
+                                                    tryForceLaunchReload(service)
+                                                } else false
+                                            }
+                                        } else {
+                                            false
+                                        }
+                                        switchedSucceeded = backupReloaded
+                                        android.util.Log.w("HotaruSmartWatchdog", "mode=shared phase=failover-recovery backup=${backup?.guid} reloaded=$backupReloaded")
+                                        coreLeftDead = !backupReloaded && !isStopping && !isRunning()
+                                    }
+                                } else {
+                                    consecutiveNullSwitches++
+                                    if (failures >= 3 && isInitialPostConnectCheck) {
+                                        coreLeftDead = true
+                                    } else if (failures >= 3 || consecutiveNullSwitches >= 2) {
+                                        needsFreshRescan = true
+                                    }
+                                }
+                            }
+                            if (needsFreshRescan && !isStopping && isRunning() && HotaruSmartEngine.hasPhysicalInternet(service)) {
+                                val freshPick = HotaruSmartEngine.selectBestServer(service, forceRescan = false)
+                                val recovered = if (freshPick != null && !isStopping) {
+                                    synchronized(lifecycleLock) {
+                                        if (!isStopping && isRunning()) {
+                                            MmkvManager.setSelectServer(freshPick.guid)
+                                            reloadCore(suppressFailureBroadcast = true)
+                                        } else false
+                                    }
+                                } else false
+                                if (recovered) {
+                                    consecutiveNullSwitches = 0
+                                    slowRouteSwitches = 0
+                                    lastSwitchMs = android.os.SystemClock.elapsedRealtime()
+                                    slowSamples = 0
+                                    failures = 0
+                                    switchedSucceeded = true
+                                } else if (consecutiveNullSwitches >= 2) {
+                                    coreLeftDead = true
+                                }
+                            }
+                        } finally {
+                            failoverMutex.unlock()
                         }
                     }
                     if (switchedSucceeded) {
@@ -501,7 +738,8 @@ object CoreServiceManager {
                         )
                     }
                     if (coreLeftDead) {
-                        LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failover recovery failed to restart core; stopping VPN cleanly to avoid dead tunnel")
+                        LogUtil.e(AppConfig.TAG, "StartCore-Manager: No verified working route remained; stopping VPN cleanly to avoid dead CONNECTED state")
+                        MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, "No reachable route on this network")
                         serviceControl?.get()?.stopService() ?: stopCoreLoop()
                         break
                     }
@@ -536,7 +774,7 @@ object CoreServiceManager {
      *
      * @return True if the core is running again.
      */
-    private fun reloadCore(): Boolean = synchronized(lifecycleLock) {
+    private fun reloadCore(suppressFailureBroadcast: Boolean = false): Boolean = synchronized(lifecycleLock) {
         if (isReloading || isStopping) return false
         val service = getService() ?: return false
         if (!isRunning()) return false
@@ -559,7 +797,9 @@ object CoreServiceManager {
         } catch (e: Exception) {
             val message = e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
             LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to reload core: $message", e)
-            MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
+            if (!suppressFailureBroadcast) {
+                MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
+            }
             false
         } finally {
             isReloading = false
@@ -813,26 +1053,80 @@ object CoreServiceManager {
                     if (isOrderedBroadcast) resultCode = Activity.RESULT_OK
                     val svc = serviceControl.getService()
                     watchdogScope.launch {
-                        var switched: HotaruSmartEngine.SelectionResult? = null
-                        val reloaded = synchronized(lifecycleLock) {
-                            val active = runningGuid
-                            if (active != null && !isReloading && !isStopping && isRunning()) {
-                                val next = HotaruSmartEngine.switchToNextVerifiedServer(svc, active)
-                                if (next != null) {
-                                    switched = next
-                                    reloadCore()
+                        failoverMutex.withLock {
+                            val active = synchronized(lifecycleLock) {
+                                if (!isReloading && !isStopping && isRunning()) runningGuid else null
+                            } ?: return@withLock
+                            val hotSwitched = HotaruSmartEngine.popHotBackupForInstantSwitch(svc, active)
+                            var usedHotBackup = hotSwitched != null
+                            var switched = hotSwitched ?: HotaruSmartEngine.switchToNextVerifiedServer(svc, active) ?: return@withLock
+                            var reloaded = synchronized(lifecycleLock) {
+                                if (runningGuid == active && !isReloading && !isStopping && isRunning()) {
+                                    MmkvManager.setSelectServer(switched.guid)
+                                    reloadCore(suppressFailureBroadcast = true)
                                 } else false
-                            } else false
-                        }
-                        if (reloaded && switched != null) {
-                            val ms = switched!!.delayMs
-                            currentLivePingMs = ms
-                            MessageHelper.sendMsg2UI(
-                                svc,
-                                AppConfig.MSG_MEASURE_DELAY_RESULT,
-                                ConnectionTestResult(delayMillis = ms),
-                            )
-                            wakeWatchdogNow(triggerImmediateCheck = false)
+                            }
+                            if (!reloaded) {
+                                HotaruSmartEngine.blacklistServer(switched.guid)
+                                val rescue = HotaruSmartEngine.selectBestServer(svc, forceRescan = false) ?: return@withLock
+                                switched = rescue
+                                usedHotBackup = false
+                                reloaded = synchronized(lifecycleLock) {
+                                    if (!isReloading && !isStopping) {
+                                        MmkvManager.setSelectServer(rescue.guid)
+                                        if (isRunning()) reloadCore(suppressFailureBroadcast = true) else tryForceLaunchReload(svc)
+                                    } else false
+                                }
+                                if (!reloaded) return@withLock
+                            }
+
+                            delay(if (usedHotBackup) 180L else 450L)
+                            val port = SettingsManager.getSocksPort()
+                            var healthyAfterSwitch = if (usedHotBackup) {
+                                HotaruTunnelProbe.connectivity(port).code == 204
+                            } else {
+                                verifyTunnelHealthAfterSwitch(port, switched.guid, svc)
+                            }
+                            if (!isStopping && isRunning() && !healthyAfterSwitch) {
+                                HotaruSmartEngine.blacklistServer(switched.guid)
+                                val backup = HotaruSmartEngine.popHotBackupForInstantSwitch(svc, switched.guid)
+                                    ?: HotaruSmartEngine.switchToNextVerifiedServer(svc, switched.guid)
+                                    ?: HotaruSmartEngine.selectBestServer(svc, forceRescan = false)
+                                if (backup != null) {
+                                    switched = backup
+                                    reloaded = synchronized(lifecycleLock) {
+                                        if (!isReloading && !isStopping && isRunning()) {
+                                            MmkvManager.setSelectServer(backup.guid)
+                                            reloadCore(suppressFailureBroadcast = true)
+                                        } else false
+                                    }
+                                    if (reloaded) {
+                                        delay(350L)
+                                        healthyAfterSwitch = HotaruTunnelProbe.connectivity(port).code == 204
+                                    }
+                                } else {
+                                    reloaded = false
+                                }
+                            }
+
+                            if (reloaded && healthyAfterSwitch && !isStopping && isRunning()) {
+                                val ms = switched.delayMs
+                                currentLivePingMs = ms
+                                MessageHelper.sendMsg2UI(
+                                    svc,
+                                    AppConfig.MSG_MEASURE_DELAY_RESULT,
+                                    ConnectionTestResult(delayMillis = ms),
+                                )
+                                wakeWatchdogNow(triggerImmediateCheck = false)
+                                watchdogScope.launch(Dispatchers.IO) {
+                                    runCatching {
+                                        HotaruSmartEngine.prewarmHotBackupQueue(svc, switched.guid)
+                                    }
+                                }
+                            } else if (!reloaded && !isStopping && !isRunning()) {
+                                MessageHelper.sendMsg2UI(svc, AppConfig.MSG_STATE_START_FAILURE, "No reachable route available")
+                                serviceControl.stopService()
+                            }
                         }
                     }
                 }

@@ -181,4 +181,12 @@ class HotaruHealthPolicyTest {
         assertEquals(30_000L, HotaruHealthPolicy.watchdogPollDelayMs(failures = 3, consecutiveNullSwitches = 3))
         assertEquals(30_000L, HotaruHealthPolicy.watchdogPollDelayMs(failures = 3, consecutiveNullSwitches = 9))
     }
+
+    @Test fun `post-connect stall requires valid payload of at least min bytes`() {
+        assertTrue(HotaruHealthPolicy.isPostConnectStalled(validPayload = false, bytes = 0))
+        assertTrue(HotaruHealthPolicy.isPostConnectStalled(validPayload = false, bytes = 32_768))
+        assertTrue(HotaruHealthPolicy.isPostConnectStalled(validPayload = true, bytes = 4_096))
+        assertFalse(HotaruHealthPolicy.isPostConnectStalled(validPayload = true, bytes = HotaruHealthPolicy.MIN_PAYLOAD_BYTES))
+        assertFalse(HotaruHealthPolicy.isPostConnectStalled(validPayload = true, bytes = 32_768))
+    }
 }

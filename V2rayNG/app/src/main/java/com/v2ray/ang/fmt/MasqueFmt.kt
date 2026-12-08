@@ -13,17 +13,18 @@ object MasqueFmt : FmtBase() {
     fun parse(str: String): ProfileItem? {
         val config = ProfileItem.create(EConfigType.MASQUE)
 
-        val uri = URI(Utils.fixIllegalUrl(str))
+        val uri = URI(sanitizeUserInfoUrl(str, "masque"))
         if (uri.rawQuery.isNullOrEmpty()) return null
         val queryParam = getQueryParam(uri)
 
         getItemFormQuery(config, queryParam)
 
-        config.remarks = Utils.decodeURIComponent(uri.fragment.orEmpty()).let { it.ifEmpty { "none" } }
+        config.remarks = Utils.decodeURIComponent(uri.rawFragment.orEmpty()).let { it.ifEmpty { "none" } }
         config.server = uri.idnHost
-        config.serverPort = uri.port.toString()
-        config.secretKey = uri.userInfo.orEmpty()
-        config.publicKey = queryParam["publickey"].orEmpty()
+        config.serverPort = (if (uri.port > 0) uri.port else 443).toString()
+        config.secretKey = Utils.decodeURIComponent(uri.rawUserInfo.orEmpty()).replace(" ", "+")
+        config.publicKey = (queryParam["publickey"] ?: queryParam["pbk"] ?: queryParam["public_key"]).orEmpty().replace(" ", "+")
+        config.sni = (config.sni ?: queryParam["host"])?.nullIfBlank() ?: "consumer-masque.cloudflareclient.com"
         config.security = AppConfig.TLS
         config.network = NetworkType.MASQUE.type
         config.insecure = false
@@ -32,6 +33,8 @@ object MasqueFmt : FmtBase() {
         config.localAddress = queryParam["address"] ?: ""
         config.remoteDNS = queryParam["dns"] ?: ""
         config.headers = queryParam["headers"]?.nullIfBlank()
+        config.finalMask = (queryParam["fm"] ?: queryParam["finalmask"] ?: queryParam["finalMask"] ?: config.finalMask)?.nullIfBlank()
+            ?: DEFAULT_UDP_NOISE_FINAL_MASK
 
         return config
     }

@@ -17,14 +17,12 @@ import com.v2ray.ang.extension.isNotNullEmpty
 import com.v2ray.ang.fmt.CustomFmt
 import com.v2ray.ang.fmt.CustomOutboundFmt
 import com.v2ray.ang.fmt.Hysteria2Fmt
-import com.v2ray.ang.fmt.MasqueFmt
 import com.v2ray.ang.fmt.ShadowsocksFmt
 import com.v2ray.ang.fmt.SocksFmt
 import com.v2ray.ang.fmt.TrojanFmt
 import com.v2ray.ang.fmt.V2rayNFmt
 import com.v2ray.ang.fmt.VlessFmt
 import com.v2ray.ang.fmt.VmessFmt
-import com.v2ray.ang.fmt.WireguardFmt
 import com.v2ray.ang.util.HotaruCrypto
 import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.JsonUtil
@@ -51,9 +49,7 @@ object AngConfigManager {
             AppConfig.SOCKS5 to SocksFmt::parse,
             EConfigType.TROJAN.protocolScheme to TrojanFmt::parse,
             EConfigType.VLESS.protocolScheme to VlessFmt::parse,
-            EConfigType.WIREGUARD.protocolScheme to WireguardFmt::parse,
             EConfigType.HYSTERIA2.protocolScheme to Hysteria2Fmt::parse,
-            EConfigType.MASQUE.protocolScheme to MasqueFmt::parse,
             AppConfig.HY2 to Hysteria2Fmt::parse,
         )
     }
@@ -168,9 +164,7 @@ object AngConfigManager {
                 EConfigType.SOCKS -> SocksFmt.toUri(config)
                 EConfigType.VLESS -> VlessFmt.toUri(config)
                 EConfigType.TROJAN -> TrojanFmt.toUri(config)
-                EConfigType.WIREGUARD -> WireguardFmt.toUri(config)
                 EConfigType.HYSTERIA2 -> Hysteria2Fmt.toUri(config)
-                EConfigType.MASQUE -> MasqueFmt.toUri(config)
                 else -> {}
             }
         } catch (e: Exception) {
@@ -280,7 +274,8 @@ object AngConfigManager {
                 }
 
             val v2raynConfigs = V2rayNFmt.parse(v2raynLines, subid)
-            val allConfigs = v2raynConfigs + configs
+            val allConfigs = (v2raynConfigs + configs)
+                .filter { EConfigType.isHotaruSupported(it.configType) }
 
             if (allConfigs.isNotEmpty()) {
                 commitProfiles(
@@ -311,12 +306,24 @@ object AngConfigManager {
         subid: String,
         append: Boolean,
     ) {
+        val existingBySignature = if (!append && subid.isNotBlank()) {
+            MmkvManager.decodeServerList(subid)
+                .mapNotNull { g -> MmkvManager.decodeServerConfig(g)?.let { p -> g to p } }
+                .associateBy(
+                    keySelector = { (_, p) -> "${p.configType.name}|${p.server}|${p.serverPort}|${p.password}|${p.network}|${p.sni}|${p.path}" },
+                    valueTransform = { (g, _) -> g },
+                )
+        } else emptyMap()
+
         val keyToProfile = linkedMapOf<String, ProfileItem>()
         val rawConfigs = mutableMapOf<String, String>()
 
-        configs.forEach { parsed ->
-            val key = Utils.getUuid()
-            keyToProfile[key] = parsed.profile
+        configs.filter { EConfigType.isHotaruSupported(it.profile.configType) }.forEach { parsed ->
+            val p = parsed.profile
+            val sig = "${p.configType.name}|${p.server}|${p.serverPort}|${p.password}|${p.network}|${p.sni}|${p.path}"
+            val candidateGuid = existingBySignature[sig]?.takeIf { !keyToProfile.containsKey(it) }
+            val key = candidateGuid ?: Utils.getUuid()
+            keyToProfile[key] = p
             parsed.rawConfig?.let { raw -> rawConfigs[key] = raw }
         }
 
@@ -401,23 +408,6 @@ object AngConfigManager {
                 LogUtil.e(AppConfig.TAG, "Failed to parse custom outbound", e)
             }
             return 0
-        } else if (server.startsWith("[Interface]") && server.contains("[Peer]")) {
-            try {
-                val config = WireguardFmt.parseWireguardConfFile(server)
-                config.subscriptionId = subid
-                config.description = generateDescription(config)
-                commitProfiles(
-                    configs = listOf(ParsedProfile(config, server)),
-                    subid = subid,
-                    append = append,
-                )
-                return 1
-            } catch (e: ProfileStorageException) {
-                throw e
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.TAG, "Failed to parse WireGuard config file", e)
-            }
-            return 0
         } else {
             return 0
         }
@@ -447,6 +437,9 @@ object AngConfigManager {
             }
 
             if (config == null) {
+                return null
+            }
+            if (!EConfigType.isHotaruSupported(config.configType)) {
                 return null
             }
 
@@ -505,9 +498,9 @@ object AngConfigManager {
                 return SubscriptionUpdateResult(skipCount = 1)
             }
 
-            // The HotaruNet feed is a private repository: resolve its URL and
-            // read-only token in memory from libhotaruguard.so so neither is
-            // ever persisted to MMKV or emitted to Logcat.
+            // The HotaruNet feed is served by the public jsDelivr/raw CDN.
+            // Resolve the URL in memory from libhotaruguard.so so it is not
+            // persisted to MMKV or emitted to Logcat.
             val isHotaruFeed = it.guid == AppConfig.HOTARU_SUB_ID ||
                 it.subscription.url == AppConfig.HOTARU_SUB_MARKER_URL ||
                 (!it.subscription.url.isNullOrBlank() && it.subscription.url == AppConfig.HOTARU_SUB_URL)
@@ -528,11 +521,8 @@ object AngConfigManager {
             if (!isHotaruFeed) {
                 LogUtil.i(AppConfig.TAG, url)
             }
-            val requestHeaders = if (isHotaruFeed) {
-                HotaruSmartEngine.feedAuthHeaders()
-            } else {
-                it.subscription.requestHeaders
-            }
+            // Public jsDelivr/raw feed: no HMAC or GitHub token needed.
+            val requestHeaders = it.subscription.requestHeaders
             val proxyUsername = SettingsManager.getSocksUsername()
             val proxyPassword = SettingsManager.getSocksPassword()
 
@@ -583,7 +573,12 @@ object AngConfigManager {
             if (configText.isEmpty() && isHotaruFeed) {
                 for (mirrorUrl in com.v2ray.ang.util.HotaruCrypto.getFeedMirrors()) {
                     configText = try {
-                        HttpUtil.getUrlContentWithUserAgent(UrlContentRequest(url = mirrorUrl, timeout = 8000))
+                        HttpUtil.getUrlContentWithUserAgent(
+                            UrlContentRequest(
+                                url = mirrorUrl,
+                                timeout = 8000
+                            )
+                        )
                     } catch (_: Exception) {
                         ""
                     }
@@ -591,7 +586,8 @@ object AngConfigManager {
                 }
             }
             if (configText.isEmpty() &&
-                (it.guid == AppConfig.HOTARU_SUB_ID || it.subscription.url == AppConfig.HOTARU_SUB_URL)
+                (it.guid == AppConfig.HOTARU_SUB_ID || it.subscription.url == AppConfig.HOTARU_SUB_URL) &&
+                MmkvManager.decodeServerList(it.guid).size < 20
             ) {
                 configText = Utils.readTextFromAssets(AngApplication.application, "subscription.dat")
             }

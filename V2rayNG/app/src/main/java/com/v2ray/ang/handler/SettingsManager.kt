@@ -306,10 +306,14 @@ object SettingsManager {
      * Get the SOCKS port.
      * @return The SOCKS port.
      */
+    private const val KEY_RUNTIME_SOCKS_PORT = "hotaru_runtime_socks_port"
+
     fun getSocksPort(): Int {
         val port =
             if (IsDynamicSocksPort()) {
-                runtimeSocksPort ?: refreshRuntimeSocksPort()
+                val cached = runtimeSocksPort
+                val shared = MmkvManager.decodeSettingsString(KEY_RUNTIME_SOCKS_PORT)?.toIntOrNull()?.takeIf { it in 1024..65535 }
+                shared ?: cached ?: refreshRuntimeSocksPort()
             } else {
                 Utils.parseInt(MmkvManager.decodeSettingsString(AppConfig.PREF_SOCKS_PORT), AppConfig.PORT_SOCKS.toInt())
             }
@@ -319,8 +323,12 @@ object SettingsManager {
     @Synchronized
     fun refreshRuntimeSocksPort(): Int? {
         if (IsDynamicSocksPort()) {
-            runtimeSocksPort = generateRandomSocksPort()
-            return runtimeSocksPort
+            val port = generateRandomSocksPort()
+            runtimeSocksPort = port
+            if (port > 0) {
+                MmkvManager.encodeSettings(KEY_RUNTIME_SOCKS_PORT, port.toString())
+            }
+            return port
         }
         return null
     }
@@ -510,6 +518,7 @@ object SettingsManager {
         MmkvManager.encodeSettings(AppConfig.PREF_IPV6_ENABLED, false)
         MmkvManager.encodeSettings(AppConfig.PREF_LOCAL_DNS_ENABLED, true)
         MmkvManager.encodeSettings(AppConfig.PREF_FAKE_DNS_ENABLED, true)
+        MmkvManager.encodeSettings(AppConfig.PREF_SPEED_ENABLED, true)
         MmkvManager.encodeSettings(AppConfig.PREF_UI_MODE_NIGHT, "2")
         MmkvManager.encodeSettings(AppConfig.PREF_DYNAMIC_COLOR, false)
         MmkvManager.encodeSettings(AppConfig.PREF_VPN_DNS, AppConfig.DNS_VPN)
@@ -578,7 +587,7 @@ object SettingsManager {
                 MmkvManager.encodeSettings(AppConfig.CACHE_SUBSCRIPTION_ID, AppConfig.HOTARU_SUB_ID)
             }
 
-            val bundledSubVersion = 35
+            val bundledSubVersion = 36
             val currentSubVersion = MmkvManager.decodeSettingsInt("hotaru_bundled_sub_version", 0)
             val currentCount = MmkvManager.decodeServerList(AppConfig.HOTARU_SUB_ID).size
             // A small measured pool is valid; do not reimport it (and churn GUIDs) on every launch.

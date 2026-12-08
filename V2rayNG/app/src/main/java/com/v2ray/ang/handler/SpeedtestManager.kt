@@ -3,6 +3,7 @@ package com.v2ray.ang.handler
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.IPAPIInfo
 import com.v2ray.ang.dto.UrlContentRequest
+import com.v2ray.ang.util.HotaruDns
 import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
@@ -26,27 +27,36 @@ object SpeedtestManager {
      * @return The connection time in milliseconds, or -1 if the connection failed.
      */
     fun socketConnectTime(url: String, port: Int, timeoutMs: Int = 1500): Long {
-        var socket: Socket? = null
         val start = System.currentTimeMillis()
-
-        try {
-            socket = Socket()
-            socket.connect(InetSocketAddress(url, port), timeoutMs)
-
-            return System.currentTimeMillis() - start
+        val deadline = start + timeoutMs
+        val addresses = try {
+            HotaruDns.lookup(url)
         } catch (e: UnknownHostException) {
             LogUtil.e(AppConfig.TAG, "Unknown host: $url", e)
-        } catch (e: IOException) {
-            LogUtil.e(AppConfig.TAG, "socketConnectTime IOException: ${e.message}")
+            return -1
         } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to establish socket connection to $url:$port", e)
-        } finally {
-            socket?.let { s ->
-                try {
-                    if (!s.isClosed) {
-                        s.close()
+            LogUtil.e(AppConfig.TAG, "DNS lookup failed: $url", e)
+            return -1
+        }
+
+        for (address in addresses) {
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0L) break
+            var socket: Socket? = null
+            try {
+                socket = Socket()
+                socket.connect(InetSocketAddress(address, port), remaining.toInt())
+                return System.currentTimeMillis() - start
+            } catch (_: IOException) {
+                // Try the next resolved address within the same budget.
+            } catch (_: Exception) {
+                // Try the next resolved address within the same budget.
+            } finally {
+                socket?.let { s ->
+                    try {
+                        if (!s.isClosed) s.close()
+                    } catch (_: IOException) {
                     }
-                } catch (closeEx: IOException) {
                 }
             }
         }

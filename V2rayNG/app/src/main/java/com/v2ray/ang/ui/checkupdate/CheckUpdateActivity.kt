@@ -24,6 +24,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.core.CoreNativeManager
+import com.v2ray.ang.handler.HotaruApkUpdater
+import com.v2ray.ang.handler.UpdateCheckerManager
 import com.v2ray.ang.ui.base.BaseComponentActivity
 import com.v2ray.ang.ui.compose.AppTopBar
 import com.v2ray.ang.ui.compose.NavigationBarsSpacer
@@ -115,7 +117,13 @@ fun CheckUpdateScreen(
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.dismissUpdateDialog()
-                    result.downloadUrl?.let { Utils.openUri(context, it) }
+                    val safeUrl = result.downloadUrl?.takeIf {
+                        HotaruApkUpdater.isPermittedDownloadUrl(it) ||
+                            UpdateCheckerManager.isPermittedReleasePageUrl(it)
+                    } ?: result.releasePageUrl?.takeIf {
+                        UpdateCheckerManager.isPermittedReleasePageUrl(it)
+                    }
+                    safeUrl?.let { Utils.openUri(context, it) }
                 }) {
                     Text(stringResource(R.string.update_now))
                 }

@@ -85,8 +85,8 @@ object NotificationManager {
             lastQueryTime = System.currentTimeMillis()
 
             val uid = service.applicationInfo.uid
-            initialRxBytes = TrafficStats.getUidRxBytes(uid).takeIf { it != TrafficStats.UNSUPPORTED.toLong() } ?: 0L
-            initialTxBytes = TrafficStats.getUidTxBytes(uid).takeIf { it != TrafficStats.UNSUPPORTED.toLong() } ?: 0L
+            initialRxBytes = TrafficStats.getUidRxBytes(uid).takeIf { it != TrafficStats.UNSUPPORTED.toLong() && it >= 0L } ?: -1L
+            initialTxBytes = TrafficStats.getUidTxBytes(uid).takeIf { it != TrafficStats.UNSUPPORTED.toLong() && it >= 0L } ?: -1L
             MmkvManager.encodeSettings(AppConfig.PREF_HOTARU_LIVE_START_ELAPSED_MS, sessionStartTimeMs)
             MmkvManager.encodeSettings(AppConfig.PREF_HOTARU_LIVE_DOWN_BYTES, 0L)
             MmkvManager.encodeSettings(AppConfig.PREF_HOTARU_LIVE_UP_BYTES, 0L)
@@ -229,10 +229,24 @@ object NotificationManager {
         }
 
         val uid = service.applicationInfo.uid
-        val rxNow = TrafficStats.getUidRxBytes(uid).takeIf { it != TrafficStats.UNSUPPORTED.toLong() } ?: 0L
-        val txNow = TrafficStats.getUidTxBytes(uid).takeIf { it != TrafficStats.UNSUPPORTED.toLong() } ?: 0L
-        val deltaUidRx = (rxNow - initialRxBytes).coerceAtLeast(0L)
-        val deltaUidTx = (txNow - initialTxBytes).coerceAtLeast(0L)
+        val rxNow = TrafficStats.getUidRxBytes(uid)
+        val txNow = TrafficStats.getUidTxBytes(uid)
+        if (initialRxBytes < 0L && rxNow != TrafficStats.UNSUPPORTED.toLong() && rxNow >= 0L) {
+            initialRxBytes = rxNow
+        }
+        if (initialTxBytes < 0L && txNow != TrafficStats.UNSUPPORTED.toLong() && txNow >= 0L) {
+            initialTxBytes = txNow
+        }
+        val rawUidRx = if (initialRxBytes >= 0L && rxNow != TrafficStats.UNSUPPORTED.toLong() && rxNow >= initialRxBytes) {
+            rxNow - initialRxBytes
+        } else 0L
+        val rawUidTx = if (initialTxBytes >= 0L && txNow != TrafficStats.UNSUPPORTED.toLong() && txNow >= initialTxBytes) {
+            txNow - initialTxBytes
+        } else 0L
+        // Guard UID fallback against kernel counter wrap/anomalies (>1 GiB/s per sample interval)
+        val maxStepBytes = ((sinceLastQueryIn.coerceAtLeast(2000L) / 1000.0) * (1024L * 1024L * 1024L)).toLong()
+        val deltaUidRx = if (rawUidRx - lastDisplayDown <= maxStepBytes) rawUidRx else lastDisplayDown
+        val deltaUidTx = if (rawUidTx - lastDisplayUp <= maxStepBytes) rawUidTx else lastDisplayUp
 
         sessionTotalDownBytes += proxyDownlink
         sessionTotalUpBytes += proxyUplink

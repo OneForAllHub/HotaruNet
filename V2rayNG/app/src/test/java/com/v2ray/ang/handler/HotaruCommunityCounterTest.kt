@@ -98,6 +98,52 @@ class HotaruCommunityCounterTest {
     }
 
     @Test
+    fun `freshness window distinguishes live figures from stale cache`() {
+        HotaruCommunityCounter.resetForTest()
+        try {
+            val now = 1_800_000_000_000L
+            assertFalse(HotaruCommunityCounter.isOnlineCountFresh(now))
+            HotaruCommunityCounter.applyServerOnlineCount(9L, now)
+            assertTrue(HotaruCommunityCounter.isOnlineCountFresh(now + 1_000L))
+            assertTrue(
+                HotaruCommunityCounter.isOnlineCountFresh(
+                    now + HotaruCommunityCounter.COUNT_FRESH_WINDOW_MS
+                )
+            )
+            assertFalse(
+                HotaruCommunityCounter.isOnlineCountFresh(
+                    now + HotaruCommunityCounter.COUNT_FRESH_WINDOW_MS + 1L
+                )
+            )
+        } finally {
+            HotaruCommunityCounter.resetForTest()
+        }
+    }
+
+    @Test
+    fun `connected session never blinks to zero on an incomplete observation`() {
+        HotaruCommunityCounter.resetForTest()
+        try {
+            val now = 1_800_000_000_000L
+            HotaruCommunityCounter.updateSelfConnectedForTest(true)
+            HotaruCommunityCounter.applyServerOnlineCount(12L, now)
+            assertEquals(12L, HotaruCommunityCounter.countFlow.value)
+
+            // A cold DB / race can return 0 while our own beat is still landing.
+            HotaruCommunityCounter.applyServerOnlineCount(0L, now + 1_000L)
+            assertEquals(12L, HotaruCommunityCounter.countFlow.value)
+            assertTrue(HotaruCommunityCounter.isOnlineCountFresh(now + 1_000L))
+
+            // Once we are disconnected, a real zero is applied immediately.
+            HotaruCommunityCounter.updateSelfConnectedForTest(false)
+            HotaruCommunityCounter.applyServerOnlineCount(0L, now + 2_000L)
+            assertEquals(0L, HotaruCommunityCounter.countFlow.value)
+        } finally {
+            HotaruCommunityCounter.resetForTest()
+        }
+    }
+
+    @Test
     fun `telemetry url and secret have zero hardcoded kotlin fallbacks`() {
         com.v2ray.ang.util.HotaruCrypto.testSecretProvider = null
         assertEquals("", com.v2ray.ang.util.HotaruCrypto.getTelemetryUrl())
@@ -176,5 +222,29 @@ class HotaruCommunityCounterTest {
             assertTrue(httpText.contains("Host: unresolvable-remote-only.hotaru.invalid"))
             assertEquals(17L, HotaruCommunityCounter.parseOnlineUsersFromJson(body))
         }
+    }
+
+    @Test
+    fun `buildStatsUrl marks proxied requests to protect pre-connect geo accuracy`() {
+        assertEquals(
+            "https://example.supabase.co/functions/v1/hotaru-telemetry/v1/stats?cid=abc",
+            HotaruCommunityCounter.buildStatsUrl("https://example.supabase.co/functions/v1/hotaru-telemetry/", "abc", viaProxy = false)
+        )
+        assertEquals(
+            "https://example.supabase.co/functions/v1/hotaru-telemetry/v1/stats?cid=abc&via=proxy",
+            HotaruCommunityCounter.buildStatsUrl("https://example.supabase.co/functions/v1/hotaru-telemetry", "abc", viaProxy = true)
+        )
+    }
+
+    @Test
+    fun `server 4xx and 5xx abort direct fallback and parse bounded Retry-After backoff`() {
+        assertTrue(HotaruCommunityCounter.shouldStopClientFallbackForHttp(429))
+        assertTrue(HotaruCommunityCounter.shouldStopClientFallbackForHttp(401))
+        assertTrue(HotaruCommunityCounter.shouldStopClientFallbackForHttp(503))
+        assertFalse(HotaruCommunityCounter.shouldStopClientFallbackForHttp(200))
+        assertEquals(300_000L, HotaruCommunityCounter.parseRetryAfterBackoffMs(null))
+        assertEquals(60_000L, HotaruCommunityCounter.parseRetryAfterBackoffMs("10"))
+        assertEquals(900_000L, HotaruCommunityCounter.parseRetryAfterBackoffMs("3600"))
+        assertEquals(180_000L, HotaruCommunityCounter.parseRetryAfterBackoffMs("180"))
     }
 }

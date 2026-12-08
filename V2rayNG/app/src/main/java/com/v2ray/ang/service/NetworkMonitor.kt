@@ -29,7 +29,7 @@ class NetworkMonitor(
     private val onNetworkLost: () -> Unit = {},
 ) {
     internal companion object {
-        const val HANDOVER_DEBOUNCE_MS = 1200L
+        const val HANDOVER_DEBOUNCE_MS = 500L
 
         internal fun shouldTriggerRecovery(
             hadNetworkLoss: Boolean,

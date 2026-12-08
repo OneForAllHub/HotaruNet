@@ -9,6 +9,44 @@ import com.v2ray.ang.util.Utils
 import java.net.URI
 
 open class FmtBase {
+    companion object {
+        const val DEFAULT_UDP_NOISE_FINAL_MASK =
+            """{"udp":[{"type":"noise","settings":{"noise":[{"rand":"10-20","delay":"10-16"}]}}]}"""
+        const val DEFAULT_OUTLINE_TCP_FRAGMENT_FINAL_MASK =
+            """{"tcp":[{"type":"fragment","settings":{"packets":"1-1","length":"16-32","delay":"5-12","maxSplit":"4"}}]}"""
+    }
+
+    /**
+     * Safely escapes raw '/' and '+' characters inside the userinfo portion before '@'
+     * so Base64 keys (WireGuard, MASQUE, Shadowsocks) never corrupt java.net.URI parsing.
+     */
+    fun sanitizeUserInfoUrl(str: String, targetScheme: String? = null): String {
+        val fixed = Utils.fixIllegalUrl(str.trim())
+        val schemeSep = fixed.indexOf("://")
+        if (schemeSep <= 0) return fixed
+        val origScheme = fixed.substring(0, schemeSep)
+        val rest = fixed.substring(schemeSep + 3)
+        val qIdx = rest.indexOf('?')
+        val hIdx = rest.indexOf('#')
+        val headEnd = when {
+            qIdx >= 0 && hIdx >= 0 -> minOf(qIdx, hIdx)
+            qIdx >= 0 -> qIdx
+            hIdx >= 0 -> hIdx
+            else -> rest.length
+        }
+        val head = rest.substring(0, headEnd)
+        val tail = rest.substring(headEnd)
+        val atIdx = head.lastIndexOf('@')
+        val schemeOut = targetScheme ?: origScheme
+        if (atIdx <= 0) {
+            return "$schemeOut://$rest"
+        }
+        val safeUserInfo = head.substring(0, atIdx)
+            .replace("+", "%2B")
+            .replace("/", "%2F")
+        val hostPort = head.substring(atIdx + 1)
+        return "$schemeOut://$safeUserInfo@$hostPort$tail"
+    }
     /**
      * Converts a ProfileItem object to a URI string.
      *

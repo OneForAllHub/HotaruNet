@@ -109,9 +109,7 @@ import com.v2ray.ang.extension.concatUrl
 import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.HotaruApkUpdater
 import com.v2ray.ang.handler.HotaruCommunityCounter
-import com.v2ray.ang.handler.HotaruDirectDpiManager
 import com.v2ray.ang.handler.HotaruSmartEngine
-import com.v2ray.ang.handler.HotaruWarpManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.UpdateCheckerManager
@@ -182,6 +180,7 @@ fun MinimalVpnHome(
     }
 
     val connectedUsersCount by HotaruCommunityCounter.countFlow.collectAsStateWithLifecycle()
+    val connectedUsersUpdatedAt by HotaruCommunityCounter.lastOnlineUpdateFlow.collectAsStateWithLifecycle()
 
     LaunchedEffect(isRunning) {
         if (!isRunning) {
@@ -190,37 +189,53 @@ fun MinimalVpnHome(
         }
         while (true) {
             HotaruCommunityCounter.syncUiState(isRunning)
-            delay(30_000L)
+            // Poll /v1/stats at 60s connected / 120s idle to cut edge invocations while keeping counter current.
+            delay(if (isRunning) 60_000L else 120_000L)
         }
     }
 
     val context = LocalContext.current.applicationContext
-    LaunchedEffect(Unit) {
-        HotaruDirectDpiManager.ensureDirectDpiProfile()
-        HotaruWarpManager.ensureDedicatedWarpProfile()
-        val imported = HotaruSmartEngine.refreshSubscriptionSilently(context, force = false)
-        if (imported > 0) {
-            mainViewModel.reloadServerList()
+    // Refresh the node pool on every app resume, not on a 10/30-minute timer.
+    // The feed proxy is small and the UI stays responsive because this runs in
+    // the composition scope.
+    val feedLifecycleOwner = LocalLifecycleOwner.current
+    val feedRefreshScope = rememberCoroutineScope()
+    DisposableEffect(feedLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                feedRefreshScope.launch {
+                    val imported = HotaruSmartEngine.refreshSubscriptionSilently(context, force = true)
+                    if (imported > 0) {
+                        mainViewModel.reloadServerList()
+                    }
+                }
+            }
         }
+        feedLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { feedLifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     var isConnectingPending by remember { mutableStateOf(false) }
+    val connectStage by HotaruSmartEngine.connectStageFlow.collectAsStateWithLifecycle()
     LaunchedEffect(isRunning) {
         if (isRunning) {
             isConnectingPending = false
         }
     }
-    LaunchedEffect(isOptimizing, isConnectingPending) {
+    LaunchedEffect(isOptimizing, connectStage, isConnectingPending) {
         if (isOptimizing) {
             isConnectingPending = true
         } else if (isConnectingPending) {
-            delay(5500L)
-            isConnectingPending = false
+            if (connectStage == HotaruSmartEngine.ConnectStage.IDLE) {
+                isConnectingPending = false
+            } else {
+                delay(1800L)
+                isConnectingPending = false
+            }
         }
     }
 
     val isBusy = !isRunning && (isOptimizing || isConnectingPending)
-    val connectStage by HotaruSmartEngine.connectStageFlow.collectAsStateWithLifecycle()
     LaunchedEffect(isBusy, isRunning) {
         if (!isBusy && !isRunning) {
             HotaruSmartEngine.resetConnectStage()
@@ -301,6 +316,10 @@ fun MinimalVpnHome(
         HotaruSmartEngine.getLastNetworkProfileSummary(isPersian)
     }
 
+    val activeMethodLabel = remember(isRunning, uiState.selectedGuid) {
+        if (isRunning) HotaruSmartEngine.describeActiveMethod(uiState.selectedGuid) else ""
+    }
+
     val onToggleConnection = remember {
         { onAction(MainAction.ToggleService) }
     }
@@ -328,6 +347,10 @@ fun MinimalVpnHome(
     }
     var showAboutDialog by rememberSaveable { mutableStateOf(false) }
     var showPerAppDialog by rememberSaveable { mutableStateOf(false) }
+    var showGamingBetaDialog by rememberSaveable { mutableStateOf(false) }
+    var gamingModeEnabled by remember {
+        mutableStateOf(MmkvManager.decodeSettingsBool(AppConfig.PREF_HOTARU_GAMING_MODE, false))
+    }
     var bypassedAppsCount by remember {
         mutableStateOf(
             if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, false)) {
@@ -339,6 +362,7 @@ fun MinimalVpnHome(
     var savedUpdateNotes by rememberSaveable { mutableStateOf("") }
     var savedUpdateUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var savedUpdateDownloadUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedUpdateSha256 by rememberSaveable { mutableStateOf<String?>(null) }
     var lastStoppedAtMs by rememberSaveable { mutableLongStateOf(0L) }
     var updateCheckCompleted by rememberSaveable { mutableStateOf(false) }
     var showFirstConnectDialog by rememberSaveable { mutableStateOf(false) }
@@ -352,9 +376,11 @@ fun MinimalVpnHome(
             savedUpdateNotes = result.releaseNotes.orEmpty()
             savedUpdateUrl = result.releasePageUrl ?: repoUrl.concatUrl("releases/latest")
             savedUpdateDownloadUrl = result.downloadUrl
+            savedUpdateSha256 = result.expectedSha256
         } else if (result.checkedOk) {
             savedUpdateVersion = null
             savedUpdateDownloadUrl = null
+            savedUpdateSha256 = null
         }
     }
 
@@ -429,6 +455,7 @@ fun MinimalVpnHome(
             latestVersion = targetVer,
             releaseNotes = savedUpdateNotes,
             directApkUrl = savedUpdateDownloadUrl,
+            expectedSha256 = savedUpdateSha256,
             isVpnRunning = isRunning,
             onToggleLanguage = onToggleLanguage,
             onOpenBrowserClick = {
@@ -471,6 +498,25 @@ fun MinimalVpnHome(
                 showPerAppDialog = false
             },
             onDismiss = { showPerAppDialog = false },
+        )
+    }
+
+    if (showGamingBetaDialog) {
+        HotaruGamingBetaDialog(
+            isPersian = isPersian,
+            isVpnRunning = isRunning,
+            onConfirmEnable = { reconnectNow ->
+                MmkvManager.encodeSettings(AppConfig.PREF_HOTARU_GAMING_MODE, true)
+                gamingModeEnabled = true
+                uiCoroutineScope.launch(Dispatchers.IO) {
+                    HotaruSmartEngine.optimizeForClientNetwork(context)
+                }
+                showGamingBetaDialog = false
+                if (reconnectNow && isRunning) {
+                    onToggleConnection()
+                }
+            },
+            onDismiss = { showGamingBetaDialog = false },
         )
     }
 
@@ -557,6 +603,7 @@ fun MinimalVpnHome(
                     isPersian = isPersian,
                     isRunning = isRunning,
                     connectedUsersCount = connectedUsersCount,
+                    countUpdatedAtMs = connectedUsersUpdatedAt,
                 )
 
                 NeonConnectButton(
@@ -571,16 +618,50 @@ fun MinimalVpnHome(
                 if (isRunning) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
-                        Text(
-                            text = formatDuration(connectionDurationSeconds),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Medium,
-                                letterSpacing = 1.5.sp,
-                                color = Color.White.copy(alpha = 0.92f),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = formatDuration(connectionDurationSeconds),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = 1.5.sp,
+                                    color = Color.White.copy(alpha = 0.92f),
+                                )
                             )
-                        )
+                            if (activeMethodLabel.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = HotaruMint.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, HotaruMint.copy(alpha = 0.44f)),
+                                ) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Text(
+                                                text = "⚡",
+                                                style = MaterialTheme.typography.labelSmall,
+                                            )
+                                            Text(
+                                                text = activeMethodLabel,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = HotaruMint,
+                                                    fontWeight = FontWeight.Bold,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -658,7 +739,7 @@ fun MinimalVpnHome(
                                         isSwitchingRoute = true
                                         MessageHelper.sendMsg2Service(context, AppConfig.MSG_STATE_SWITCH_ROUTE, "")
                                         uiCoroutineScope.launch {
-                                            delay(4500L)
+                                            delay(15_000L)
                                             isSwitchingRoute = false
                                         }
                                     },
@@ -693,6 +774,20 @@ fun MinimalVpnHome(
                         stage = effectiveConnectStage,
                         isPersian = isPersian,
                     )
+                } else if (gamingModeEnabled) {
+                    Text(
+                        text = if (isPersian) {
+                            "🎮 حالت گیمینگ (بتا) فعال • تست پینگ ۱۰ ثانیه‌ای هر سرور (اتصال کمی طول می‌کشد)"
+                        } else {
+                            "🎮 Gaming Mode (Beta) ON • 10s ping stability check per node (takes longer)"
+                        },
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = WarmAmber.copy(alpha = 0.95f),
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
                 } else {
                     Text(
                         text = if (isPersian) {
@@ -713,7 +808,19 @@ fun MinimalVpnHome(
             ) {
                 HotaruQuickControlsRow(
                     isPersian = isPersian,
+                    gamingModeEnabled = gamingModeEnabled,
                     bypassedAppsCount = bypassedAppsCount,
+                    onToggleGamingMode = {
+                        if (gamingModeEnabled) {
+                            MmkvManager.encodeSettings(AppConfig.PREF_HOTARU_GAMING_MODE, false)
+                            gamingModeEnabled = false
+                            uiCoroutineScope.launch(Dispatchers.IO) {
+                                HotaruSmartEngine.optimizeForClientNetwork(context)
+                            }
+                        } else {
+                            showGamingBetaDialog = true
+                        }
+                    },
                     onOpenPerAppBypass = { showPerAppDialog = true },
                 )
 
@@ -722,6 +829,7 @@ fun MinimalVpnHome(
                     isOptimizing = isOptimizing,
                     isPersian = isPersian,
                     networkSummary = networkSummary,
+                    activeMethodLabel = activeMethodLabel,
                     activeServersCount = activeServersCount,
                     livePing = livePing,
                 )
@@ -1248,9 +1356,12 @@ private fun HotaruConnectingStageCard(
 ) {
     val activeStep = stage.stepIndex.coerceIn(1, 4)
     val subtitleEn = when (stage) {
-        HotaruSmartEngine.ConnectStage.WARM_RECONNECT -> "Verifying cached fastest route with 32 KiB check ⚡"
         HotaruSmartEngine.ConnectStage.UPDATING_NODES -> "Hotaru is syncing the freshest cloud servers ✨"
         HotaruSmartEngine.ConnectStage.TCP_SWEEP -> "Finding the cleanest ports on your ISP ⚡"
+        HotaruSmartEngine.ConnectStage.GAMING_SHORTLIST -> "Shortlisting configs with the lowest latency ⚡"
+        HotaruSmartEngine.ConnectStage.GAMING_STABILITY_1,
+        HotaruSmartEngine.ConnectStage.GAMING_STABILITY_2,
+        HotaruSmartEngine.ConnectStage.GAMING_STABILITY_3 -> "10s continuous ping check for lowest jitter & stability 🎯"
         HotaruSmartEngine.ConnectStage.SPEED_TEST_WAVE_1,
         HotaruSmartEngine.ConnectStage.SPEED_TEST_WAVE_2,
         HotaruSmartEngine.ConnectStage.SPEED_TEST_WAVE_3 -> "Measuring real download speed on top nodes 🚀"
@@ -1357,8 +1468,19 @@ private fun FireflyCommunityBadge(
     isPersian: Boolean,
     isRunning: Boolean,
     connectedUsersCount: Long,
+    countUpdatedAtMs: Long,
     modifier: Modifier = Modifier,
 ) {
+    var clockNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            clockNowMs = System.currentTimeMillis()
+            delay(10_000L)
+        }
+    }
+    val countIsFresh = countUpdatedAtMs > 0L &&
+        clockNowMs >= countUpdatedAtMs &&
+        clockNowMs - countUpdatedAtMs <= HotaruCommunityCounter.COUNT_FRESH_WINDOW_MS
     val formattedCount = remember(connectedUsersCount, isPersian) {
         val raw = "%,d".format(Locale.US, connectedUsersCount)
         if (isPersian) {
@@ -1395,39 +1517,42 @@ private fun FireflyCommunityBadge(
     val badgeText = when {
         isRunning -> {
             if (isPersian) {
-                if (connectedUsersCount <= 1L) {
-                    "۱ نفر (شما) هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنید"
-                } else {
-                    val others = "%,d".format(Locale.US, connectedUsersCount - 1L).map { c ->
-                        when (c) {
-                            '0' -> '۰'; '1' -> '۱'; '2' -> '۲'; '3' -> '۳'; '4' -> '۴'
-                            '5' -> '۵'; '6' -> '۶'; '7' -> '۷'; '8' -> '۸'; '9' -> '۹'
-                            ',' -> '،'; else -> c
-                        }
-                    }.joinToString("")
-                    "شما و $others نفر دیگر هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنید"
+                when {
+                    !countIsFresh -> "شما هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنید"
+                    connectedUsersCount <= 1L -> "۱ نفر (شما) هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنید"
+                    else -> {
+                        val others = "%,d".format(Locale.US, connectedUsersCount - 1L).map { c ->
+                            when (c) {
+                                '0' -> '۰'; '1' -> '۱'; '2' -> '۲'; '3' -> '۳'; '4' -> '۴'
+                                '5' -> '۵'; '6' -> '۶'; '7' -> '۷'; '8' -> '۸'; '9' -> '۹'
+                                ',' -> '،'; else -> c
+                            }
+                        }.joinToString("")
+                        "شما و $others نفر دیگر هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنید"
+                    }
                 }
             } else {
-                if (connectedUsersCount <= 1L) {
-                    "1 soul (You) watching the fireflies tonight"
-                } else {
-                    "You and ${connectedUsersCount - 1L} others watching the fireflies tonight"
+                when {
+                    !countIsFresh -> "You are watching the fireflies tonight"
+                    connectedUsersCount <= 1L -> "1 soul (You) watching the fireflies tonight"
+                    else -> "You and ${connectedUsersCount - 1L} others watching the fireflies tonight"
                 }
             }
         }
         else -> {
-            // Disconnected
+            // Disconnected. Only a recent observation is described as live; an old
+            // cached figure is shown honestly as last known.
             if (isPersian) {
-                if (connectedUsersCount <= 0L) {
-                    "۰ نفر هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنند"
-                } else {
-                    "$formattedCount نفر هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنند"
+                when {
+                    connectedUsersCount <= 0L -> "کرم‌های شب‌تاب در انتظار شما هستند"
+                    countIsFresh -> "$formattedCount نفر هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنند"
+                    else -> "آخرین آمار: $formattedCount نفر در حال تماشای کرم‌های شب‌تاب"
                 }
             } else {
-                if (connectedUsersCount <= 0L) {
-                    "0 people watching the fireflies tonight"
-                } else {
-                    "$formattedCount people watching the fireflies tonight"
+                when {
+                    connectedUsersCount <= 0L -> "The fireflies are waiting for you"
+                    countIsFresh -> "$formattedCount people watching the fireflies tonight"
+                    else -> "Last known: $formattedCount people watching the fireflies"
                 }
             }
         }
@@ -1492,6 +1617,7 @@ private fun HotaruSmartStatusCard(
     isOptimizing: Boolean,
     isPersian: Boolean,
     networkSummary: String,
+    activeMethodLabel: String = "",
     activeServersCount: Int = 0,
     livePing: Int,
 ) {
@@ -1501,6 +1627,8 @@ private fun HotaruSmartStatusCard(
         else -> NeonCyan
     }
     val headlineText = when {
+        isRunning && activeMethodLabel.isNotBlank() ->
+            if (isPersian) "متود متصل: \u2066$activeMethodLabel\u2069" else "Method: $activeMethodLabel"
         isRunning ->
             if (isPersian) "مسیر هوشمند و ایمن فعال است" else "Optimal Secure Route Active"
         isOptimizing ->
@@ -2043,6 +2171,7 @@ private fun HotaruUpdateDialog(
     latestVersion: String,
     releaseNotes: String,
     directApkUrl: String?,
+    expectedSha256: String? = null,
     isVpnRunning: Boolean,
     onToggleLanguage: () -> Unit,
     onOpenBrowserClick: () -> Unit,
@@ -2233,6 +2362,7 @@ private fun HotaruUpdateDialog(
                                     context = context,
                                     downloadUrl = directApkUrl!!,
                                     isVpnRunning = isVpnRunning,
+                                    expectedSha256 = expectedSha256,
                                     onProgress = { pct, dl, tot ->
                                         downloadPercent = pct
                                         downloadedBytes = dl
@@ -2380,9 +2510,9 @@ private fun HotaruAboutDialog(
 
                 Text(
                     text = if (isPersian) {
-                        "HotaruNet یک پروژهٔ رایگان و هوشمند برای دسترسی آزاد به اینترنت است. موتور خودکار برنامه متناسب با اپراتور شما، سریع‌ترین مسیر بین پروتکل‌های ضد‌فیلتر (REALITY، XHTTP، WS+TLS، Hysteria2 و WARP) را انتخاب می‌کند و هنگام افت سرعت یا قطعی به‌صورت خودکار جابه‌جا می‌شود."
+                        "HotaruNet یک پروژهٔ رایگان و هوشمند برای دسترسی آزاد به اینترنت است. موتور خودکار برنامه متناسب با اپراتور شما، سریع‌ترین مسیر بین پروتکل‌های ضد‌فیلتر (VLESS REALITY، VMess، Trojan و Shadowsocks روی TCP/WS/XHTTP) را انتخاب می‌کند و هنگام افت سرعت یا قطعی به‌صورت خودکار جابه‌جا می‌شود."
                     } else {
-                        "HotaruNet is a free, open-source autonomous anti-censorship client. Its Smart Auto-Pilot probes multiple censorship-resistant protocols (REALITY, XHTTP, WS+TLS, Hysteria2 & WARP) for your network and seamlessly fails over if a node degrades."
+                        "HotaruNet is a free, open-source autonomous anti-censorship client. Its Smart Auto-Pilot probes V2Ray-family nodes (VLESS REALITY, VMess, Trojan and Shadowsocks over TCP/XHTTP/WS/TLS) for your network and seamlessly fails over if a node degrades."
                     },
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = Color.White.copy(alpha = 0.88f),
@@ -2631,7 +2761,9 @@ private fun HotaruFirstConnectDialog(
 @Composable
 private fun HotaruQuickControlsRow(
     isPersian: Boolean,
+    gamingModeEnabled: Boolean,
     bypassedAppsCount: Int,
+    onToggleGamingMode: () -> Unit,
     onOpenPerAppBypass: () -> Unit,
 ) {
     val appsActive = bypassedAppsCount > 0
@@ -2640,36 +2772,217 @@ private fun HotaruQuickControlsRow(
         " (${if (isPersian) toPersianDigits(raw) else raw})"
     } else ""
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (appsActive) ConnectingViolet.copy(alpha = 0.16f) else DeepCyberSurface.copy(alpha = 0.88f),
-        border = BorderStroke(
-            1.dp,
-            if (appsActive) ConnectingViolet.copy(alpha = 0.58f) else Color.White.copy(alpha = 0.14f),
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onOpenPerAppBypass),
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (gamingModeEnabled) WarmAmber.copy(alpha = 0.18f) else DeepCyberSurface.copy(alpha = 0.88f),
+            border = BorderStroke(
+                1.dp,
+                if (gamingModeEnabled) WarmAmber.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.14f),
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onToggleGamingMode),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(text = "🎮", style = MaterialTheme.typography.labelMedium)
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = if (isPersian) "حالت گیمینگ" else "Gaming Mode",
+                    modifier = Modifier.weight(1f, fill = false),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = if (gamingModeEnabled) WarmAmber else Color.White.copy(alpha = 0.92f),
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = WarmAmber.copy(alpha = if (gamingModeEnabled) 0.30f else 0.16f),
+                    border = BorderStroke(0.8.dp, WarmAmber.copy(alpha = 0.65f)),
+                ) {
+                    Text(
+                        text = if (isPersian) "بتا" else "BETA",
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = WarmAmber,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 9.sp,
+                        ),
+                    )
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (appsActive) ConnectingViolet.copy(alpha = 0.16f) else DeepCyberSurface.copy(alpha = 0.88f),
+            border = BorderStroke(
+                1.dp,
+                if (appsActive) ConnectingViolet.copy(alpha = 0.58f) else Color.White.copy(alpha = 0.14f),
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onOpenPerAppBypass),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(text = "📱", style = MaterialTheme.typography.labelMedium)
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = (if (isPersian) "اپ‌های مستقیم" else "Direct Apps") + countTxt,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = if (appsActive) Color.White else Color.White.copy(alpha = 0.92f),
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HotaruGamingBetaDialog(
+    isPersian: Boolean,
+    isVpnRunning: Boolean,
+    onConfirmEnable: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = DeepCyberSurface,
+            border = BorderStroke(1.5.dp, Brush.linearGradient(listOf(WarmAmber, NeonCyan))),
+            shadowElevation = 18.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
+                .padding(horizontal = 4.dp),
         ) {
-            Text(text = "📱", style = MaterialTheme.typography.labelMedium)
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = (if (isPersian) "برنامه‌های مستقیم (بدون فیلترشکن)" else "Direct Apps (Bypass VPN)") + countTxt,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    color = if (appsActive) Color.White else Color.White.copy(alpha = 0.92f),
-                    fontWeight = FontWeight.Bold,
-                ),
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(11.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (isPersian) "🎮 حالت گیمینگ" else "🎮 Gaming Mode",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                        ),
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = WarmAmber.copy(alpha = 0.18f),
+                        border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.65f)),
+                    ) {
+                        Text(
+                            text = if (isPersian) "🧪 آزمایشی (بتا)" else "🧪 EXPERIMENTAL BETA",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = WarmAmber,
+                                fontWeight = FontWeight.ExtraBold,
+                            ),
+                        )
+                    }
+                }
+
+                Text(
+                    text = if (isPersian) {
+                        "در این حالت، هوتارو ابتدا کانفیگ‌هایی که کمترین پینگ (Latency) را روی اینترنت شما دارند لیست می‌کند و سپس با هرکدام به مدت ۱۰ ثانیه پینگ مستمر می‌گیرد تا پایدارترین سرور (کمترین نوسان و بدون پکت‌لاس) را انتخاب کند."
+                    } else {
+                        "Hotaru first shortlists configs with the lowest latency on your network, then pings each candidate continuously for 10 seconds to connect to the server with the highest stability and lowest jitter."
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        color = Color.White.copy(alpha = 0.90f),
+                        lineHeight = 19.sp,
+                    ),
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = WarmAmber.copy(alpha = 0.11f),
+                    border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.42f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (isPersian) {
+                            "⏱ توجه: به دلیل تست پایداری ۱۰ ثانیه‌ای روی هر سرور و انتخاب بهترین پینگ و استیبلی، زمان اتصال بیشتر از حالت عادی طول می‌کشد (حدود ۳۰ تا ۴۰ ثانیه). همچنین این قابلیت فعلاً در نسخه بتا (آزمایشی) قرار دارد."
+                        } else {
+                            "⏱ Heads up: Because each low-latency candidate is tested for 10 seconds to ensure peak stability, connecting may take longer (~30–40 seconds). This feature is currently in Beta."
+                        },
+                        modifier = Modifier.padding(11.dp),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = WarmAmber,
+                            lineHeight = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(0.38f),
+                    ) {
+                        Text(
+                            text = if (isPersian) "انصراف" else "Cancel",
+                            style = MaterialTheme.typography.labelLarge.copy(color = MutedText),
+                        )
+                    }
+                    Button(
+                        onClick = { onConfirmEnable(false) },
+                        modifier = Modifier.weight(0.62f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = WarmAmber,
+                            contentColor = VoidGalaxyBg,
+                        ),
+                    ) {
+                        Text(
+                            text = if (isPersian) {
+                                if (isVpnRunning) "فعال‌سازی (اعمال در اتصال بعدی)" else "فعال‌سازی حالت گیمینگ"
+                            } else {
+                                if (isVpnRunning) "Enable (Next Connect)" else "Enable Gaming Mode"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Black),
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -2677,28 +2990,7 @@ private fun HotaruQuickControlsRow(
 private data class SimpleBypassAppItem(
     val appName: String,
     val packageName: String,
-    val isDomesticCandidate: Boolean,
 )
-
-private fun isLikelyIranianDomesticPackage(pkg: String): Boolean {
-    val p = pkg.lowercase()
-    return p.startsWith("ir.") ||
-        p.startsWith("cab.snapp") ||
-        p.startsWith("com.digikala") ||
-        p.startsWith("com.sibche") ||
-        p.startsWith("com.farsitel") ||
-        p.startsWith("my.irancell") ||
-        p.startsWith("com.tosan") ||
-        p.startsWith("com.sadad") ||
-        p.startsWith("com.asanpardakht") ||
-        p.startsWith("com.shaparak") ||
-        p.startsWith("com.sibapp") ||
-        p.startsWith("com.aparat") ||
-        p.startsWith("com.filimo") ||
-        p.startsWith("com.balad") ||
-        p.startsWith("org.rubika") ||
-        p.startsWith("app.rbmain")
-}
 
 @Composable
 private fun HotaruPerAppBypassDialog(
@@ -2741,12 +3033,10 @@ private fun HotaruPerAppBypassDialog(
                     SimpleBypassAppItem(
                         appName = label,
                         packageName = info.packageName,
-                        isDomesticCandidate = isLikelyIranianDomesticPackage(info.packageName),
                     )
                 }
                 .sortedWith(
                     compareByDescending<SimpleBypassAppItem> { it.packageName in selectedPkgs }
-                        .thenByDescending { it.isDomesticCandidate }
                         .thenBy { it.appName.lowercase() }
                 )
                 .toList()
@@ -2810,33 +3100,11 @@ private fun HotaruPerAppBypassDialog(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            val domestic = allApps.filter { it.isDomesticCandidate }.map { it.packageName }.toSet()
-                            selectedPkgs = selectedPkgs + domestic
-                            if (selectedPkgs.isNotEmpty()) masterEnabled = true
-                        },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, HotaruMint.copy(alpha = 0.55f)),
+                if (selectedPkgs.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
                     ) {
-                        Text(
-                            text = if (isPersian) "⚡ انتخاب خودکار اپ‌های ایرانی" else "⚡ Auto-Select Iranian Apps",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = HotaruMint,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                        )
-                    }
-
-                    if (selectedPkgs.isNotEmpty()) {
                         OutlinedButton(
                             onClick = { selectedPkgs = emptySet() },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -2844,7 +3112,7 @@ private fun HotaruPerAppBypassDialog(
                             border = BorderStroke(1.dp, MutedText.copy(alpha = 0.4f)),
                         ) {
                             Text(
-                                text = if (isPersian) "پاکسازی" else "Clear",
+                                text = if (isPersian) "پاکسازی انتخاب‌ها" else "Clear Selection",
                                 style = MaterialTheme.typography.labelSmall.copy(color = MutedText),
                             )
                         }

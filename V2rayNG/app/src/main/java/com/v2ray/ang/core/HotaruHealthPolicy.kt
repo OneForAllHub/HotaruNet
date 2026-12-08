@@ -78,6 +78,9 @@ internal object HotaruHealthPolicy {
     fun isFast(bytes: Int, elapsedMs: Long): Boolean =
         bytes >= MIN_PAYLOAD_BYTES && elapsedMs > 0L && bytesPerSecond(bytes, elapsedMs) >= FAST_BYTES_PER_SECOND
 
+    fun isPostConnectStalled(validPayload: Boolean, bytes: Int): Boolean =
+        !validPayload || bytes < MIN_PAYLOAD_BYTES
+
     fun isFresh(measuredAt: Long, now: Long, ttl: Long = MEASUREMENT_TTL_MS): Boolean =
         measuredAt > 0L && now - measuredAt in 0L..ttl
 

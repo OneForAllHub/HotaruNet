@@ -19,22 +19,23 @@ object WireguardFmt : FmtBase() {
     fun parse(str: String): ProfileItem? {
         val config = ProfileItem.create(EConfigType.WIREGUARD)
 
-        val uri = URI(Utils.fixIllegalUrl(str))
+        val uri = URI(sanitizeUserInfoUrl(str, "wireguard"))
         if (uri.rawQuery.isNullOrEmpty()) return null
         val queryParam = getQueryParam(uri)
 
-        config.remarks = Utils.decodeURIComponent(uri.fragment.orEmpty()).let { it.ifEmpty { "none" } }
+        config.remarks = Utils.decodeURIComponent(uri.rawFragment.orEmpty()).let { it.ifEmpty { "none" } }
         config.server = uri.idnHost
         config.serverPort = uri.port.toString()
 
-        config.secretKey = uri.userInfo.orEmpty()
+        config.secretKey = Utils.decodeURIComponent(uri.rawUserInfo.orEmpty()).replace(" ", "+")
         config.localAddress = queryParam["address"] ?: ""
-        config.publicKey = queryParam["publickey"].orEmpty()
-        config.preSharedKey = queryParam["presharedkey"]?.nullIfBlank()
+        config.publicKey = (queryParam["publickey"] ?: queryParam["pbk"] ?: queryParam["public_key"]).orEmpty().replace(" ", "+")
+        config.preSharedKey = (queryParam["presharedkey"] ?: queryParam["psk"])?.replace(" ", "+")?.nullIfBlank()
         config.mtu = Utils.parseInt(queryParam["mtu"] ?: AppConfig.WIREGUARD_LOCAL_MTU)
         config.remoteDNS = queryParam["dns"] ?: ""
         config.reserved = queryParam["reserved"] ?: "0,0,0"
         config.finalMask = (queryParam["fm"] ?: queryParam["finalmask"] ?: queryParam["finalMask"])?.nullIfBlank()
+            ?: DEFAULT_UDP_NOISE_FINAL_MASK
 
         return config
     }
@@ -102,6 +103,7 @@ object WireguardFmt : FmtBase() {
         config.serverPort = port
         config.reserved = peerParams["reserved"] ?: "0,0,0"
         config.finalMask = (peerParams["finalmask"] ?: peerParams["fm"] ?: interfaceParams["finalmask"] ?: interfaceParams["fm"])?.nullIfBlank()
+            ?: DEFAULT_UDP_NOISE_FINAL_MASK
 
         return config
     }

@@ -7,7 +7,16 @@
 -keepattributes !SourceFile,!LineNumberTable,!LocalVariableTable,!LocalVariableTypeTable,!MethodParameters
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
 
-# 2. Native JNI Bindings (Go Mobile & Hev Socks5 Tunnel)
+# 2. Strip Android logging from release binaries (no server/route details in logcat)
+-assumenosideeffects class android.util.Log {
+    public static *** v(...);
+    public static *** d(...);
+    public static *** i(...);
+    public static *** w(...);
+    public static *** e(...);
+}
+
+# 3. Native JNI Bindings (Go Mobile & Hev Socks5 Tunnel)
 -keep class go.** { *; }
 -keep interface go.** { *; }
 -keep class libv2ray.** { *; }
@@ -30,6 +39,12 @@
 -keep class com.v2ray.ang.contracts.** { *; }
 -keep class com.v2ray.ang.core.** { *; }
 -keep class com.v2ray.ang.handler.** { *; }
+# R8 must not rename enum constants or reflection-based JSON/util helpers used by
+# Xray config generation (release builds otherwise fail live verification).
+-keep class com.v2ray.ang.enums.** { *; }
+-keepclassmembers enum com.v2ray.ang.enums.** { *; }
+-keep class com.v2ray.ang.util.** { *; }
+-keep class com.v2ray.ang.extension.** { *; }
 
 # 4. Data Transfer Objects (DTO) and MMKV / Gson Serialization
 -keep class com.v2ray.ang.dto.** { *; }

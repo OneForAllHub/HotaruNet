@@ -765,6 +765,9 @@ class MainViewModel(
         selectedGroupLoadJob?.cancel()
         selectedGroupLoadJob = viewModelScope.launch(ioDispatcher) {
             updateGroupUi(groupId, loadGroup(groupId, forceRefresh = true))
+            if (groupId != AppConfig.HOTARU_SUB_ID) {
+                updateGroupUi(AppConfig.HOTARU_SUB_ID, loadGroup(AppConfig.HOTARU_SUB_ID, forceRefresh = true))
+            }
         }
     }
 
@@ -822,6 +825,11 @@ class MainViewModel(
         } finally {
             _uiState.update { it.copy(isOptimizing = false) }
         }
+    }
+
+    fun resetConnectAttempt() {
+        HotaruSmartEngine.resetConnectStage()
+        _uiState.update { it.copy(isOptimizing = false) }
     }
 
     fun updateSelectedGuid(guid: String) {

@@ -27,6 +27,7 @@ import java.net.Socket
 import java.net.SocketAddress
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -36,15 +37,22 @@ import kotlin.math.max
 /**
  * Privacy-preserving live presence & aggregate VPN traffic telemetry client.
  *
- * Replaces legacy static hit counters with HMAC-authenticated session heartbeats (60s cadence,
- * 180s server TTL, explicit /leave on disconnect) and idempotent delta-byte accounting via
+ * Replaces legacy static hit counters with HMAC-authenticated session heartbeats (120s cadence,
+ * 360s server TTL, explicit /leave on disconnect) and idempotent delta-byte accounting via
  * Supabase Edge Functions + PostgreSQL. Endpoint URL and HMAC key live exclusively inside
  * `libhotaruguard.so`.
  */
 object HotaruCommunityCounter {
     private const val TAG = "HotaruTelemetry"
-    private const val HEARTBEAT_INTERVAL_MS = 60_000L
+    private const val HEARTBEAT_INTERVAL_MS = 120_000L
     private const val MAX_SINGLE_DELTA_BYTES = 20L * 1024L * 1024L * 1024L
+
+    /**
+     * A server observation older than this is still shown, but the UI labels it as
+     * last-known instead of live. Supabase is often unreachable from an unconnected
+     * Iranian ISP, so a cached value must never masquerade as a live figure.
+     */
+    const val COUNT_FRESH_WINDOW_MS = 180_000L
 
     const val PREF_KEY_CLIENT_ID = "pref_hotaru_client_id_v1"
     const val PREF_KEY_TELEMETRY_SEQ = "pref_hotaru_telemetry_seq_v1"
@@ -52,6 +60,7 @@ object HotaruCommunityCounter {
     const val PREF_KEY_INFLIGHT_SEQ = "pref_hotaru_inflight_seq_v1"
     const val PREF_KEY_INFLIGHT_BYTES = "pref_hotaru_inflight_bytes_v1"
     const val PREF_KEY_LIVE_ONLINE = "pref_hotaru_live_online_v1"
+    const val PREF_KEY_LIVE_ONLINE_AT = "pref_hotaru_live_online_at_v1"
 
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -65,6 +74,9 @@ object HotaruCommunityCounter {
 
     private val lastBeatSuccessWallMs = AtomicLong(0L)
     private val lastPulseAttemptWallMs = AtomicLong(0L)
+    private val lastAppliedOnlineAtMs = AtomicLong(0L)
+    private val telemetryBackoffUntilMs = AtomicLong(0L)
+    private val statsRequestInFlight = AtomicBoolean(false)
 
     // Fallback in-memory mirrors used when MMKV is unavailable in standalone JVM unit tests.
     private var memClientId: String? = null
@@ -73,6 +85,7 @@ object HotaruCommunityCounter {
     private var memInflightSeq: Long = 0L
     private var memInflightBytes: Long = 0L
     private var memOnlineUsers: Long = 0L
+    private var memOnlineUpdatedAt: Long = 0L
 
     private val directClient by lazy {
         OkHttpClient.Builder()
@@ -181,8 +194,10 @@ object HotaruCommunityCounter {
 
     private val _isSelfConnected = MutableStateFlow(false)
     private val _serverOnlineFlow = MutableStateFlow(0L)
+    private val _lastOnlineUpdateFlow = MutableStateFlow(0L)
     private val _countFlow = MutableStateFlow(0L)
     val countFlow: StateFlow<Long> = _countFlow.asStateFlow()
+    val lastOnlineUpdateFlow: StateFlow<Long> = _lastOnlineUpdateFlow.asStateFlow()
 
     @Volatile
     private var isInitialized = false
@@ -192,10 +207,11 @@ object HotaruCommunityCounter {
         synchronized(this) {
             if (isInitialized) return
             isInitialized = true
-            val cachedOnline = decodeLong(PREF_KEY_LIVE_ONLINE, 0L)
-            if (cachedOnline > 0L) {
-                _serverOnlineFlow.value = cachedOnline
-            }
+            val cachedOnline = max(0L, decodeLong(PREF_KEY_LIVE_ONLINE, 0L))
+            val cachedAt = max(0L, decodeLong(PREF_KEY_LIVE_ONLINE_AT, 0L))
+            _serverOnlineFlow.value = cachedOnline
+            _lastOnlineUpdateFlow.value = cachedAt
+            lastAppliedOnlineAtMs.set(cachedAt)
             updateTotalCount()
         }
     }
@@ -282,25 +298,50 @@ object HotaruCommunityCounter {
     fun syncUiState(connected: Boolean) {
         initIfNeeded()
         _isSelfConnected.value = connected
-        val cached = decodeLong(PREF_KEY_LIVE_ONLINE, _serverOnlineFlow.value)
-        _serverOnlineFlow.value = max(0L, cached)
+        // The daemon process writes its beat observations to shared storage. Adopt the
+        // newest one so the UI never rewinds to an older count than the daemon already saw.
+        val cached = max(0L, decodeLong(PREF_KEY_LIVE_ONLINE, _serverOnlineFlow.value))
+        val cachedAt = max(0L, decodeLong(PREF_KEY_LIVE_ONLINE_AT, 0L))
+        if (cachedAt > _lastOnlineUpdateFlow.value) {
+            _serverOnlineFlow.value = cached
+            _lastOnlineUpdateFlow.value = cachedAt
+            lastAppliedOnlineAtMs.set(cachedAt)
+        }
         updateTotalCount()
         refreshRemoteCountAsync(useProxy = connected)
     }
 
     fun refreshRemoteCountAsync(useProxy: Boolean = _isSelfConnected.value) {
         initIfNeeded()
+        // Coalesce overlapping polls; one in-flight read is enough for every caller.
+        if (!statsRequestInFlight.compareAndSet(false, true)) return
+        val startedAtMs = System.currentTimeMillis()
         scope.launch {
-            val count = fetchRemoteActiveUsersSync(useProxy = useProxy)
-            if (count >= 0L) {
-                applyServerOnlineCount(count)
+            try {
+                val count = fetchRemoteActiveUsersSync(useProxy = useProxy)
+                // Drop a slow response that started before the newest observation, so an
+                // older snapshot cannot make the visible counter jump backwards.
+                if (count >= 0L && startedAtMs >= lastAppliedOnlineAtMs.get()) {
+                    applyServerOnlineCount(count, observedAtMs = System.currentTimeMillis())
+                }
+            } finally {
+                statsRequestInFlight.set(false)
             }
         }
+    }
+
+    fun isOnlineCountFresh(
+        nowMs: Long = System.currentTimeMillis(),
+        windowMs: Long = COUNT_FRESH_WINDOW_MS,
+    ): Boolean {
+        val at = _lastOnlineUpdateFlow.value
+        return at > 0L && nowMs >= at && nowMs - at <= windowMs
     }
 
     @VisibleForTesting
     internal fun setServerOnlineForTest(count: Long) {
         _serverOnlineFlow.value = max(0L, count)
+        _lastOnlineUpdateFlow.value = System.currentTimeMillis()
         updateTotalCount()
     }
 
@@ -320,10 +361,15 @@ object HotaruCommunityCounter {
             memInflightSeq = 0L
             memInflightBytes = 0L
             memOnlineUsers = 0L
+            memOnlineUpdatedAt = 0L
         }
         _isSelfConnected.value = false
         _serverOnlineFlow.value = 0L
+        _lastOnlineUpdateFlow.value = 0L
         _countFlow.value = 0L
+        lastAppliedOnlineAtMs.set(0L)
+        telemetryBackoffUntilMs.set(0L)
+        statsRequestInFlight.set(false)
     }
 
     internal fun consumeSessionDelta(currentSessionTotalBytes: Long): Long {
@@ -341,10 +387,24 @@ object HotaruCommunityCounter {
         _countFlow.value = calculateEffectiveCount(_isSelfConnected.value, _serverOnlineFlow.value)
     }
 
-    private fun applyServerOnlineCount(serverCount: Long) {
+    @VisibleForTesting
+    internal fun applyServerOnlineCount(serverCount: Long, observedAtMs: Long = System.currentTimeMillis()) {
         val clean = max(0L, serverCount)
+        val observedAt = max(0L, observedAtMs)
+        // A connected client is always part of the server total, so a lone zero is an
+        // incomplete observation (cold DB / race), not "everyone else vanished". Keep
+        // the last real value and refresh freshness so the badge does not blink to 1.
+        if (clean == 0L && _isSelfConnected.value && _serverOnlineFlow.value > 0L) {
+            lastAppliedOnlineAtMs.set(observedAt)
+            encodeLong(PREF_KEY_LIVE_ONLINE_AT, observedAt)
+            _lastOnlineUpdateFlow.value = observedAt
+            return
+        }
+        lastAppliedOnlineAtMs.set(observedAt)
         encodeLong(PREF_KEY_LIVE_ONLINE, clean)
+        encodeLong(PREF_KEY_LIVE_ONLINE_AT, observedAt)
         _serverOnlineFlow.value = clean
+        _lastOnlineUpdateFlow.value = observedAt
         updateTotalCount()
     }
 
@@ -398,7 +458,26 @@ object HotaruCommunityCounter {
         return generated
     }
 
+    private fun isInTelemetryBackoff(nowMs: Long = System.currentTimeMillis()): Boolean =
+        nowMs < telemetryBackoffUntilMs.get()
+
+    internal fun parseRetryAfterBackoffMs(retryAfterHeader: String?): Long {
+        val rawSec = retryAfterHeader?.trim()?.toLongOrNull()
+        val sec = if (rawSec != null && rawSec > 0L) rawSec else 300L
+        return (sec * 1000L).coerceIn(60_000L, 900_000L)
+    }
+
+    internal fun shouldStopClientFallbackForHttp(statusCode: Int): Boolean = statusCode >= 400
+
+    private fun recordServerHttpStatus(statusCode: Int, retryAfterHeader: String?) {
+        if (statusCode == 429 || statusCode == 402 || statusCode == 503) {
+            val waitMs = parseRetryAfterBackoffMs(retryAfterHeader)
+            telemetryBackoffUntilMs.set(System.currentTimeMillis() + waitMs)
+        }
+    }
+
     private fun sendBeatOnce(deltaSessionBytes: Long, socksPort: Int): Boolean {
+        if (isInTelemetryBackoff()) return false
         val baseUrl = HotaruCrypto.getTelemetryUrl().trimEnd('/')
         val secret = HotaruCrypto.getTelemetrySecret()
         if (baseUrl.isEmpty() || secret.isEmpty()) return false
@@ -445,18 +524,26 @@ object HotaruCommunityCounter {
         }
     }
 
+    @VisibleForTesting
+    internal fun buildStatsUrl(baseUrl: String, cid: String, viaProxy: Boolean): String {
+        val cleanBase = baseUrl.trimEnd('/')
+        return if (viaProxy) "$cleanBase/v1/stats?cid=$cid&via=proxy" else "$cleanBase/v1/stats?cid=$cid"
+    }
+
     private fun fetchRemoteActiveUsersSync(useProxy: Boolean): Long {
+        if (isInTelemetryBackoff()) return -1L
         val baseUrl = HotaruCrypto.getTelemetryUrl().trimEnd('/')
         val secret = HotaruCrypto.getTelemetrySecret()
         if (baseUrl.isEmpty() || secret.isEmpty()) return -1L
 
         val cid = getOrCreateClientId()
         val sig = signPayload(secret, "stats:$cid")
-        val url = "$baseUrl/v1/stats?cid=$cid"
+        val url = buildStatsUrl(baseUrl, cid, viaProxy = useProxy)
 
         val socksPort = if (useProxy) runCatching { SettingsManager.getSocksPort() }.getOrDefault(0) else 0
         val clients = if (socksPort > 0) listOf(createRemoteDnsSocksClient(socksPort), directClient) else listOf(directClient)
         for (client in clients) {
+            var serverRespondedError = false
             val online = runCatching {
                 val req = Request.Builder()
                     .url(url)
@@ -465,11 +552,16 @@ object HotaruCommunityCounter {
                     .header("X-Hotaru-Sig", sig)
                     .build()
                 client.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) return@runCatching -1L
+                    if (!res.isSuccessful) {
+                        recordServerHttpStatus(res.code, res.header("Retry-After"))
+                        serverRespondedError = shouldStopClientFallbackForHttp(res.code)
+                        return@runCatching -1L
+                    }
                     parseOnlineUsersFromJson(res.body.string())
                 }
             }.getOrDefault(-1L)
             if (online >= 0L) return online
+            if (serverRespondedError) break
         }
         return -1L
     }
@@ -487,6 +579,7 @@ object HotaruCommunityCounter {
             listOf(directClient)
         }
         for (client in clients) {
+            var serverRespondedError = false
             val online = runCatching {
                 val req = Request.Builder()
                     .url(url)
@@ -497,12 +590,15 @@ object HotaruCommunityCounter {
                 client.newCall(req).execute().use { res ->
                     if (!res.isSuccessful) {
                         LogUtil.w(TAG, "Telemetry HTTP ${res.code}")
+                        recordServerHttpStatus(res.code, res.header("Retry-After"))
+                        serverRespondedError = shouldStopClientFallbackForHttp(res.code)
                         return@runCatching -1L
                     }
                     parseOnlineUsersFromJson(res.body.string())
                 }
             }.getOrDefault(-1L)
             if (online >= 0L) return online
+            if (serverRespondedError) break
         }
         return -1L
     }
@@ -535,6 +631,7 @@ object HotaruCommunityCounter {
             PREF_KEY_INFLIGHT_SEQ -> memInflightSeq
             PREF_KEY_INFLIGHT_BYTES -> memInflightBytes
             PREF_KEY_LIVE_ONLINE -> memOnlineUsers
+            PREF_KEY_LIVE_ONLINE_AT -> memOnlineUpdatedAt
             else -> default
         }
     }
@@ -546,6 +643,7 @@ object HotaruCommunityCounter {
             PREF_KEY_INFLIGHT_SEQ -> memInflightSeq = value
             PREF_KEY_INFLIGHT_BYTES -> memInflightBytes = value
             PREF_KEY_LIVE_ONLINE -> memOnlineUsers = value
+            PREF_KEY_LIVE_ONLINE_AT -> memOnlineUpdatedAt = value
         }
         runCatching { MmkvManager.encodeSettings(key, value) }
     }

@@ -8,7 +8,9 @@ import com.v2ray.ang.AngApplication
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.BuildConfig
 import java.io.File
+import java.security.SecureRandom
 import javax.crypto.Cipher
+import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
@@ -26,7 +28,7 @@ object HotaruCrypto {
 
     internal const val ID_AES_KEY = 0
     internal const val ID_SUB_URL = 1
-    internal const val ID_FEED_TOKEN = 2
+    internal const val ID_FEED_SECRET = 2
     internal const val ID_MIRROR_RAW = 3
     internal const val ID_MIRROR_CDN = 4
     internal const val ID_MIRROR_CDN_MAIN = 5
@@ -89,9 +91,24 @@ object HotaruCrypto {
     fun getAppApiUrl(): String = resolveString(ID_APP_API)
     fun getAppIssuesUrl(): String = resolveString(ID_APP_ISSUES)
     fun getAppPrivacyUrl(): String = resolveString(ID_APP_PRIVACY)
-    fun getFeedToken(): String = resolveString(ID_FEED_TOKEN)
+    fun getFeedSecret(): String = resolveString(ID_FEED_SECRET)
     fun getTelemetryUrl(): String = resolveString(ID_TELEMETRY_URL)
     fun getTelemetrySecret(): String = resolveString(ID_TELEMETRY_SECRET)
+
+    /** Creates a random hex nonce for a single feed proxy request. */
+    fun newNonceHex(byteCount: Int = 16): String {
+        val bytes = ByteArray(byteCount)
+        SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    /** HMAC-SHA256 hex used by the feed proxy signature (no secret is logged). */
+    fun hmacSha256Hex(secret: String, message: String): String {
+        if (secret.isEmpty()) return ""
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        return mac.doFinal(message.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    }
 
     fun getFeedMirrors(): List<String> = listOf(
         resolveString(ID_MIRROR_RAW),

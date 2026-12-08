@@ -480,7 +480,15 @@ object CoreConfigManager {
         v2rayConfig.inbounds.clear()
         v2rayConfig.routing.rules.clear()
         if (v2rayConfig.dns == null) {
-            v2rayConfig.dns = V2rayConfig.DnsBean(servers = arrayListOf<Any>("1.1.1.1", "8.8.8.8"))
+            v2rayConfig.dns = V2rayConfig.DnsBean(servers = arrayListOf<Any>("1.1.1.1", "8.8.8.8", "localhost"))
+        } else {
+            v2rayConfig.dns?.servers?.removeAll { srv ->
+                val s = srv?.toString()?.trim()?.lowercase().orEmpty()
+                s == "fakedns" || s.contains("\"fakedns\"")
+            }
+            if (v2rayConfig.dns?.servers?.none { it == "localhost" } == true) {
+                v2rayConfig.dns?.servers?.add("localhost")
+            }
         }
         v2rayConfig.fakedns = null
         v2rayConfig.stats = null

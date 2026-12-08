@@ -1,5 +1,6 @@
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Base64
 
 plugins {
     alias(libs.plugins.android.application)
@@ -16,8 +17,8 @@ android {
         applicationId = "com.hotarunet.client"
         minSdk = 24
         targetSdk = 35
-        versionCode = 788
-        versionName = "2.3.45"
+        versionCode = 791
+        versionName = "2.3.48"
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {
@@ -39,10 +40,6 @@ android {
         }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        // Read-only feed token is verified at build time and scrambled strictly into
-        // libhotaruguard.so (never stored in BuildConfig or DEX bytecode).
-        // Showcase build allows placeholder vault credentials when private env vars are absent
     }
 
     signingConfigs {
@@ -288,19 +285,43 @@ fun findNdkPrebuiltBinDir(sdkDir: File): File {
 val buildHotaruGuardNative = tasks.register("buildHotaruGuardNative") {
     val cppSrc = file("src/main/cpp/hotaru_guard.cpp")
     val nativeOutRoot = layout.buildDirectory.dir("hotaru_native")
-    val feedToken = (project.findProperty("HOTARU_FEED_TOKEN") as? String)?.takeIf { it.isNotBlank() } ?: System.getenv("HOTARU_FEED_TOKEN")?.takeIf { it.isNotBlank() } ?: "SHOWCASE_PLACEHOLDER_TOKEN"")
-    val telemetrySecret = (project.findProperty("HOTARU_TELEMETRY_SECRET") as? String)?.takeIf { it.isNotBlank() } ?: System.getenv("HOTARU_TELEMETRY_SECRET")?.takeIf { it.isNotBlank() } ?: "SHOWCASE_PLACEHOLDER_HMAC_SECRET"")
-    val tokenSha = MessageDigest.getInstance("SHA-256")
-        .digest(feedToken.toByteArray(Charsets.UTF_8))
-        .joinToString("") { b -> "%02x".format(b) }
-    val telemetrySecretSha = MessageDigest.getInstance("SHA-256")
-        .digest(telemetrySecret.toByteArray(Charsets.UTF_8))
+
+    fun resolveBuildSecret(envKey: String, secretFileName: String): String {
+        val fromProp = (project.findProperty(envKey) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        if (fromProp != null) return fromProp
+        val fromEnv = System.getenv(envKey)?.trim()?.takeIf { it.isNotEmpty() }
+        if (fromEnv != null) return fromEnv
+        val secretFile = rootProject.file("../../.secrets/$secretFileName")
+        if (secretFile.isFile) {
+            val fromFile = secretFile.readText(Charsets.UTF_8).trim()
+            if (fromFile.isNotEmpty()) return fromFile
+        }
+        error("$envKey is required (Gradle property, environment variable, or .secrets/$secretFileName)")
+    }
+
+    fun sha256Hex(value: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8))
         .joinToString("") { b -> "%02x".format(b) }
 
+    val aesKeyB64 = resolveBuildSecret("HOTARU_AES_KEY", "aes_key.txt")
+    val aesKeyBytes = Base64.getDecoder().decode(aesKeyB64)
+    require(aesKeyBytes.size == 32) { "HOTARU_AES_KEY must decode to 32 bytes" }
+    val subUrl = resolveBuildSecret("HOTARU_SUB_URL", "sub_url.txt")
+    val mirrorRaw = resolveBuildSecret("HOTARU_MIRROR_RAW", "mirror_raw.txt")
+    val mirrorCdn = resolveBuildSecret("HOTARU_MIRROR_CDN", "mirror_cdn.txt")
+    val mirrorCdnMain = resolveBuildSecret("HOTARU_MIRROR_CDN_MAIN", "mirror_cdn_main.txt")
+    val telemetryUrl = resolveBuildSecret("HOTARU_TELEMETRY_URL", "telemetry_url.txt")
+    val telemetrySecret = resolveBuildSecret("HOTARU_TELEMETRY_SECRET", "telemetry_secret.txt")
+
     inputs.file(cppSrc)
-    inputs.property("feedTokenSha", tokenSha)
-    inputs.property("telemetrySecretSha", telemetrySecretSha)
-    inputs.property("vaultUrlsVersion", "OneForAllHub/HotaruNet/v2-telemetry")
+    inputs.property("aesKeySha", sha256Hex(aesKeyB64))
+    inputs.property("subUrlSha", sha256Hex(subUrl))
+    inputs.property("mirrorRawSha", sha256Hex(mirrorRaw))
+    inputs.property("mirrorCdnSha", sha256Hex(mirrorCdn))
+    inputs.property("mirrorCdnMainSha", sha256Hex(mirrorCdnMain))
+    inputs.property("telemetryUrlSha", sha256Hex(telemetryUrl))
+    inputs.property("telemetrySecretSha", sha256Hex(telemetrySecret))
+    inputs.property("vaultUrlsVersion", "OneForAllHub/HotaruNet/v5-env-vault")
     outputs.dir(nativeOutRoot.map { it.dir("jniLibs") })
 
     doLast {
@@ -308,39 +329,19 @@ val buildHotaruGuardNative = tasks.register("buildHotaruGuardNative") {
         val incDir = File(outBase, "include").apply { mkdirs() }
         val jniRoot = File(outBase, "jniLibs").apply { mkdirs() }
 
-        fun unmaskBytes(masked: IntArray, mask: IntArray): ByteArray = ByteArray(masked.size) { i ->
-            (masked[i] xor mask[i % mask.size]).toByte()
-        }
-
-        val keyMask = intArrayOf(0x5E, 0x1A, 0x8D, 0xC4, 0x37, 0x92, 0xF0, 0x6B, 0xA1, 0x48, 0x2C, 0x75, 0xE9, 0x13, 0x86, 0x5F)
-        val maskedKey = intArrayOf(12, 95, 221, 136, 118, 209, 181, 52, 246, 1, 120, 61, 182, 32, 180, 0, 28, 67, 217, 129, 104, 211, 181, 56, 254, 15, 111, 56, 182, 88, 195, 6)
-        val urlMask = intArrayOf(0x4B, 0x93, 0x1E, 0x82, 0xC5, 0x67, 0x3A, 0xF0)
-        val maskedUrl = intArrayOf(35, 231, 106, 242, 182, 93, 21, 223, 46, 235, 127, 239, 181, 11, 95, 222, 34, 253, 104, 227, 169, 14, 94, 223, 45, 246, 123, 230, 235, 3, 91, 132)
-        val repoMask = intArrayOf(0x62, 0xD4, 0x19, 0x8F, 0x51, 0xAE, 0x3C, 0x77)
-        val maskedAppRepo = intArrayOf(10, 160, 109, 255, 34, 148, 19, 88, 5, 189, 109, 231, 36, 204, 18, 20, 13, 185, 54, 192, 63, 203, 122, 24, 16, 149, 117, 227, 25, 219, 94, 88, 42, 187, 109, 238, 35, 219, 114, 18, 22)
-        val maskedAppApi = intArrayOf(10, 160, 109, 255, 34, 148, 19, 88, 3, 164, 112, 161, 54, 199, 72, 31, 23, 182, 55, 236, 62, 195, 19, 5, 7, 164, 118, 252, 126, 225, 82, 18, 36, 187, 107, 206, 61, 194, 116, 2, 0, 251, 81, 224, 37, 207, 78, 2, 44, 177, 109, 160, 35, 203, 80, 18, 3, 167, 124, 252)
-        val maskedAppIssues = intArrayOf(10, 160, 109, 255, 34, 148, 19, 88, 5, 189, 109, 231, 36, 204, 18, 20, 13, 185, 54, 192, 63, 203, 122, 24, 16, 149, 117, 227, 25, 219, 94, 88, 42, 187, 109, 238, 35, 219, 114, 18, 22, 251, 112, 252, 34, 219, 89, 4)
-        val maskedAppPrivacy = intArrayOf(10, 160, 109, 255, 34, 148, 19, 88, 16, 181, 110, 161, 54, 199, 72, 31, 23, 182, 108, 252, 52, 220, 95, 24, 12, 160, 124, 225, 37, 128, 95, 24, 15, 251, 86, 225, 52, 232, 83, 5, 35, 184, 117, 199, 36, 204, 19, 63, 13, 160, 120, 253, 36, 224, 89, 3, 77, 185, 120, 230, 63, 129, 108, 37, 43, 130, 88, 204, 8, 128, 81, 19)
-        val mirrorMask = intArrayOf(0x6A, 0x3D, 0x91, 0xE5, 0x24, 0xB8, 0x73, 0xCF)
-        val maskedMirrorRaw = intArrayOf(2, 73, 229, 149, 87, 130, 92, 224, 15, 69, 240, 136, 84, 212, 22, 225, 3, 83, 231, 132, 72, 209, 23, 224, 7, 84, 227, 151, 75, 202, 94, 189, 11, 74, 191, 129, 69, 204)
-        val maskedMirrorCdn = intArrayOf(2, 73, 229, 149, 87, 130, 92, 224, 15, 69, 240, 136, 84, 212, 22, 225, 3, 83, 231, 132, 72, 209, 23, 224, 7, 84, 227, 151, 75, 202, 94, 172, 14, 83, 191, 129, 69, 204)
-        val maskedMirrorCdnMain = intArrayOf(2, 73, 229, 149, 87, 130, 92, 224, 15, 69, 240, 136, 84, 212, 22, 225, 3, 83, 231, 132, 72, 209, 23, 224, 7, 84, 227, 151, 75, 202, 94, 174, 6, 73, 191, 129, 69, 204)
-        val telemetryUrlMask = intArrayOf(0x39, 0xA7, 0x5C, 0xE2, 0x71, 0x1B, 0x8E, 0x45)
-        val maskedTelemetryUrl = intArrayOf(81, 211, 40, 146, 2, 33, 161, 106, 92, 223, 61, 143, 1, 119, 235, 107, 80, 201, 42, 131, 29, 114, 234, 106, 77, 194, 48, 135, 28, 126, 250, 55, 64)
-
         val entries = listOf(
-            unmaskBytes(maskedKey, keyMask),                 // 0: AES_KEY
-            unmaskBytes(maskedUrl, urlMask),                 // 1: SUB_URL
-            feedToken.toByteArray(Charsets.UTF_8),           // 2: FEED_TOKEN
-            unmaskBytes(maskedMirrorRaw, mirrorMask),        // 3: MIRROR_RAW
-            unmaskBytes(maskedMirrorCdn, mirrorMask),        // 4: MIRROR_CDN
-            unmaskBytes(maskedMirrorCdnMain, mirrorMask),    // 5: MIRROR_CDN_MAIN
-            unmaskBytes(maskedAppRepo, repoMask),            // 6: APP_REPO
-            unmaskBytes(maskedAppApi, repoMask),             // 7: APP_API
-            unmaskBytes(maskedAppIssues, repoMask),          // 8: APP_ISSUES
-            unmaskBytes(maskedAppPrivacy, repoMask),         // 9: APP_PRIVACY
-            unmaskBytes(maskedTelemetryUrl, telemetryUrlMask), // 10: TELEMETRY_URL
-            telemetrySecret.toByteArray(Charsets.UTF_8),     // 11: TELEMETRY_SECRET
+            aesKeyBytes,                                                                                // 0: AES_KEY
+            subUrl.toByteArray(Charsets.UTF_8),                                                         // 1: SUB_URL
+            "public-cdn".toByteArray(Charsets.UTF_8),                                                   // 2: unused legacy slot
+            mirrorRaw.toByteArray(Charsets.UTF_8),                                                      // 3: MIRROR_RAW
+            mirrorCdn.toByteArray(Charsets.UTF_8),                                                      // 4: MIRROR_CDN
+            mirrorCdnMain.toByteArray(Charsets.UTF_8),                                                  // 5: MIRROR_CDN_MAIN
+            "https://github.com/OneForAllHub/HotaruNet".toByteArray(Charsets.UTF_8),                    // 6: APP_REPO
+            "https://api.github.com/repos/OneForAllHub/HotaruNet/releases".toByteArray(Charsets.UTF_8), // 7: APP_API
+            "https://github.com/OneForAllHub/HotaruNet/issues".toByteArray(Charsets.UTF_8),             // 8: APP_ISSUES
+            "https://raw.githubusercontent.com/OneForAllHub/HotaruNet/main/PRIVACY.md".toByteArray(Charsets.UTF_8), // 9: APP_PRIVACY
+            telemetryUrl.toByteArray(Charsets.UTF_8),                                                   // 10: TELEMETRY_URL
+            telemetrySecret.toByteArray(Charsets.UTF_8),                                                // 11: TELEMETRY_SECRET
         )
 
         val rng = SecureRandom()

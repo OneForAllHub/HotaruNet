@@ -1,5 +1,6 @@
 ﻿package com.v2ray.ang.service
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -96,6 +97,7 @@ class QSTileService : TileService() {
     }
 
     @Suppress("DEPRECATION")
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     private fun openMainForPermission() {
         val intent = Intent(applicationContext, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -109,6 +111,8 @@ class QSTileService : TileService() {
             )
             startActivityAndCollapse(pi)
         } else {
+            // The Intent overload is only unsafe (and deprecated) on API 34+; this
+            // branch is unreachable there because of the version guard above.
             startActivityAndCollapse(intent)
         }
     }
@@ -128,12 +132,15 @@ class QSTileService : TileService() {
             return
         }
 
+        if (HotaruSmartEngine.connectStageFlow.value != HotaruSmartEngine.ConnectStage.IDLE) {
+            return
+        }
         setState(Tile.STATE_ACTIVE, connecting = true)
         val appCtx = applicationContext
         connectJob = tileScope.launch {
             try {
                 SettingsManager.initApp(appCtx)
-                val picked = HotaruSmartEngine.selectBestServer(appCtx, forceRescan = false)
+                val picked = HotaruSmartEngine.selectBestServer(appCtx, forceRescan = true)
                 if (picked != null && picked.delayMs > 0L) {
                     LauncherManager.startService(appCtx, picked.guid)
                 } else {

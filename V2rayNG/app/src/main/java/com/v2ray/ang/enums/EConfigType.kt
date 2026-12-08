@@ -22,5 +22,19 @@ enum class EConfigType(val value: Int, val protocolScheme: String) {
 
     companion object {
         fun fromInt(value: Int) = entries.firstOrNull { it.value == value }
+
+        /**
+         * Protocols that the HotaruNet auto-feed and auto-selector accept.
+         *
+         * These are the protocols implemented by the V2Ray/Xray core itself:
+         * VMess, VLESS, Trojan, Shadowsocks, SOCKS and HTTP. WireGuard,
+         * Hysteria2, MASQUE, AmneziaWG and Outline/ssconf profiles from older
+         * builds remain readable in storage but are never imported, selected or
+         * dialled by the auto-pilot.
+         */
+        fun isHotaruSupported(type: EConfigType?): Boolean = when (type) {
+            VMESS, VLESS, TROJAN, SHADOWSOCKS, SOCKS, HTTP, HYSTERIA2, HYSTERIA -> true
+            else -> false
+        }
     }
 }

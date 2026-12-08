@@ -650,6 +650,9 @@ object Utils {
     fun fixIllegalUrl(str: String): String {
         return str.replace(" ", "%20")
             .replace("|", "%7C")
+            .replace("\"", "%22")
+            .replace("{", "%7B")
+            .replace("}", "%7D")
     }
 
     /**

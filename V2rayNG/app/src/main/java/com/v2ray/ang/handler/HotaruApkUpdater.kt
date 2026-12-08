@@ -14,9 +14,11 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.net.URI
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
@@ -31,14 +33,92 @@ object HotaruApkUpdater {
         "github.com",
         "objects.githubusercontent.com",
         "release-assets.githubusercontent.com",
-        "codeload.github.com",
     )
+    private const val ALLOWED_GH_DOWNLOAD_PREFIX = "/OneForAllHub/HotaruNet/releases/download/"
+    private const val ALLOWED_ASSET_PATH_PREFIX = "/github-production-release-asset/"
+    private const val MAX_REDIRECT_HOPS = 5
+
+    private fun parseSafeHttpsUri(rawUrl: String): URI? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it.isISOControl() }) return null
+        val uri = runCatching { URI(trimmed).normalize() }.getOrNull() ?: return null
+        if (!uri.scheme.equals("https", ignoreCase = true)) return null
+        if (!uri.userInfo.isNullOrEmpty() || uri.rawUserInfo != null) return null
+        val rawPath = uri.rawPath.orEmpty()
+        if (rawPath.contains("..") || rawPath.contains("\\")) return null
+        return uri
+    }
 
     internal fun isPermittedDownloadUrl(rawUrl: String): Boolean {
-        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
-        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val uri = parseSafeHttpsUri(rawUrl) ?: return false
         val host = uri.host?.lowercase() ?: return false
-        return host in ALLOWED_APK_HOSTS || host.endsWith(".githubusercontent.com")
+        if (host !in ALLOWED_APK_HOSTS) return false
+        val path = uri.path.orEmpty()
+        return when (host) {
+            "github.com" ->
+                path.startsWith(ALLOWED_GH_DOWNLOAD_PREFIX) &&
+                    path.lowercase().endsWith(".apk")
+            "objects.githubusercontent.com", "release-assets.githubusercontent.com" ->
+                path.startsWith(ALLOWED_ASSET_PATH_PREFIX) &&
+                    path.lowercase().endsWith(".apk")
+            else -> false
+        }
+    }
+
+    internal fun isPermittedRedirectTarget(rawUrl: String): Boolean {
+        val uri = parseSafeHttpsUri(rawUrl) ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        if (host !in ALLOWED_APK_HOSTS) return false
+        val path = uri.path.orEmpty()
+        return when (host) {
+            "github.com" -> path.startsWith(ALLOWED_GH_DOWNLOAD_PREFIX)
+            "objects.githubusercontent.com", "release-assets.githubusercontent.com" ->
+                path.startsWith(ALLOWED_ASSET_PATH_PREFIX)
+            else -> false
+        }
+    }
+
+    internal fun normalizeSha256Hex(raw: String?): String? {
+        val cleaned = raw?.trim()?.removePrefix("sha256:")?.lowercase() ?: return null
+        return if (cleaned.length == 64 && cleaned.all { it in '0'..'9' || it in 'a'..'f' }) {
+            cleaned
+        } else {
+            null
+        }
+    }
+
+    internal fun computeFileSha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(32 * 1024)
+        FileInputStream(file).use { fis ->
+            while (true) {
+                val n = fis.read(buf)
+                if (n < 0) break
+                if (n > 0) digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    internal fun verifyDownloadedPayload(
+        file: File,
+        expectedContentLength: Long,
+        downloadedBytes: Long,
+        expectedSha256: String? = null,
+    ) {
+        if (expectedContentLength > 0L && downloadedBytes != expectedContentLength) {
+            error("Incomplete APK download ($downloadedBytes/$expectedContentLength bytes)")
+        }
+        if (!isValidApkArchive(file)) {
+            error("Downloaded file is incomplete or not a valid APK")
+        }
+        val expectedHash = normalizeSha256Hex(expectedSha256)
+        if (expectedHash != null) {
+            val actualHash = computeFileSha256Hex(file)
+            if (!actualHash.equals(expectedHash, ignoreCase = true)) {
+                error("APK SHA-256 checksum mismatch")
+            }
+        }
     }
 
     internal fun isValidApkArchive(file: File): Boolean {
@@ -60,17 +140,45 @@ object HotaruApkUpdater {
         OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
+
+    private fun executeWithValidatedRedirects(client: OkHttpClient, initialUrl: String): okhttp3.Response {
+        var currentUrl = initialUrl
+        for (hop in 0..MAX_REDIRECT_HOPS) {
+            val req = Request.Builder()
+                .url(currentUrl)
+                .header("User-Agent", "HotaruNet/${com.v2ray.ang.BuildConfig.VERSION_NAME}")
+                .get()
+                .build()
+            val res = client.newCall(req).execute()
+            if (res.code in setOf(301, 302, 303, 307, 308)) {
+                val location = res.header("Location")?.trim().orEmpty()
+                res.close()
+                if (location.isEmpty() || hop >= MAX_REDIRECT_HOPS) {
+                    error("Too many or empty APK download redirects")
+                }
+                val resolved = runCatching { URI(currentUrl).resolve(location).toString() }.getOrNull().orEmpty()
+                if (!isPermittedRedirectTarget(resolved)) {
+                    error("Untrusted APK download redirect target")
+                }
+                currentUrl = resolved
+                continue
+            }
+            return res
+        }
+        error("APK download redirect loop")
+    }
 
     suspend fun downloadUpdateApk(
         context: Context,
         downloadUrl: String,
         isVpnRunning: Boolean,
+        expectedSha256: String? = null,
         onProgress: (percent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
-        if (!isPermittedDownloadUrl(downloadUrl) || !downloadUrl.lowercase().contains(".apk")) {
+        if (!isPermittedDownloadUrl(downloadUrl)) {
             return@withContext Result.failure(IllegalArgumentException("Direct APK asset URL unavailable"))
         }
 
@@ -80,7 +188,13 @@ object HotaruApkUpdater {
         val socksPort = if (isVpnRunning) runCatching { SettingsManager.getSocksPort() }.getOrDefault(0) else 0
         val clients = buildList {
             if (socksPort > 0) {
-                add(HotaruCommunityCounter.createRemoteDnsSocksClient(socksPort, timeoutSec = 25L))
+                add(
+                    HotaruCommunityCounter.createRemoteDnsSocksClient(socksPort, timeoutSec = 25L)
+                        .newBuilder()
+                        .followRedirects(false)
+                        .followSslRedirects(false)
+                        .build()
+                )
             }
             add(buildDirectDownloadClient())
         }
@@ -90,13 +204,7 @@ object HotaruApkUpdater {
             coroutineContext.ensureActive()
             val attempt = runCatching {
                 if (partFile.exists()) partFile.delete()
-                val req = Request.Builder()
-                    .url(downloadUrl)
-                    .header("User-Agent", "HotaruNet/${com.v2ray.ang.BuildConfig.VERSION_NAME}")
-                    .get()
-                    .build()
-
-                client.newCall(req).execute().use { res ->
+                executeWithValidatedRedirects(client, downloadUrl).use { res ->
                     if (!res.isSuccessful) {
                         error("HTTP ${res.code}")
                     }
@@ -128,12 +236,19 @@ object HotaruApkUpdater {
                             out.flush()
                         }
                     }
+                    try {
+                        verifyDownloadedPayload(
+                            file = partFile,
+                            expectedContentLength = total,
+                            downloadedBytes = downloaded,
+                            expectedSha256 = expectedSha256,
+                        )
+                    } catch (t: Throwable) {
+                        partFile.delete()
+                        throw t
+                    }
                 }
 
-                if (!isValidApkArchive(partFile)) {
-                    partFile.delete()
-                    error("Downloaded file is incomplete or not a valid APK")
-                }
                 if (finalFile.exists()) finalFile.delete()
                 check(partFile.renameTo(finalFile)) { "Failed staging downloaded APK" }
                 onProgress(100, finalFile.length(), finalFile.length())

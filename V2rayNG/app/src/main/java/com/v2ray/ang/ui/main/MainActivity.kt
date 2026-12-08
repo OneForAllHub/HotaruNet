@@ -62,7 +62,11 @@ class MainActivity : HelperBaseComponentActivity() {
 
     private val requestVpnPermission =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            if (it.resultCode == RESULT_OK) startV2Ray()
+            if (it.resultCode == RESULT_OK) {
+                startV2Ray()
+            } else {
+                mainViewModel.resetConnectAttempt()
+            }
         }
 
     private val profileEditorLauncher =
@@ -167,17 +171,29 @@ class MainActivity : HelperBaseComponentActivity() {
         settingsActivityLauncher.launch(intent)
     }
 
+    private var autoPilotJob: kotlinx.coroutines.Job? = null
+
     private fun handleFabAction() {
         val state = mainViewModel.uiState.value
         if (state.isRunning) {
             LauncherManager.stopService(this)
-        } else if (!state.isOptimizing) {
-            lifecycleScope.launch {
-                val ready = mainViewModel.prepareSmartAutoPilot(forceRescan = false)
-                if (ready) {
-                    requestServiceStart()
-                } else {
-                    toast(R.string.title_file_chooser)
+        } else if (state.isOptimizing || autoPilotJob?.isActive == true) {
+            autoPilotJob?.cancel()
+            autoPilotJob = null
+            mainViewModel.resetConnectAttempt()
+        } else {
+            autoPilotJob = lifecycleScope.launch {
+                try {
+                    // A user Connect tap must always refresh the node feed first.
+                    val ready = mainViewModel.prepareSmartAutoPilot(forceRescan = true)
+                    if (ready) {
+                        requestServiceStart()
+                    } else {
+                        mainViewModel.resetConnectAttempt()
+                        toast(R.string.toast_smart_connect_failed)
+                    }
+                } finally {
+                    autoPilotJob = null
                 }
             }
         }
@@ -200,7 +216,7 @@ class MainActivity : HelperBaseComponentActivity() {
 
     private fun startV2Ray() {
         if (mainViewModel.uiState.value.selectedGuid.isNullOrEmpty()) {
-            toast(R.string.title_file_chooser)
+            toast(R.string.toast_smart_connect_failed)
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN
@@ -220,9 +236,8 @@ class MainActivity : HelperBaseComponentActivity() {
             EConfigType.SOCKS.value -> Intent(this, ServerSocksActivity::class.java)
             EConfigType.HTTP.value -> Intent(this, ServerHttpActivity::class.java)
             EConfigType.TROJAN.value -> Intent(this, ServerTrojanActivity::class.java)
-            EConfigType.WIREGUARD.value -> Intent(this, ServerWireguardActivity::class.java)
             EConfigType.HYSTERIA2.value -> Intent(this, ServerHysteria2Activity::class.java)
-            EConfigType.MASQUE.value -> Intent(this, ServerMasqueActivity::class.java)
+            // WireGuard/MASQUE editors remain unreachable after the protocol cut.
             else -> Intent(this, ServerHttpActivity::class.java).apply {
                 putExtra("createConfigType", createConfigType)
             }
@@ -273,9 +288,8 @@ class MainActivity : HelperBaseComponentActivity() {
             EConfigType.SOCKS -> ServerSocksActivity::class.java
             EConfigType.HTTP -> ServerHttpActivity::class.java
             EConfigType.TROJAN -> ServerTrojanActivity::class.java
-            EConfigType.WIREGUARD -> ServerWireguardActivity::class.java
             EConfigType.HYSTERIA2 -> ServerHysteria2Activity::class.java
-            EConfigType.MASQUE -> ServerMasqueActivity::class.java
+            // WireGuard/MASQUE have no editor after the protocol cut.
             else -> ServerHttpActivity::class.java
         }
         val intent = Intent(this, activityClass).apply {

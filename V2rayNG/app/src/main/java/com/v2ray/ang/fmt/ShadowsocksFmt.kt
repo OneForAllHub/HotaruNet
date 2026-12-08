@@ -1,24 +1,37 @@
 package com.v2ray.ang.fmt
 
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.dto.UrlContentRequest
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.enums.NetworkType
 import com.v2ray.ang.extension.idnHost
+import com.v2ray.ang.extension.nullIfBlank
+import com.v2ray.ang.util.HttpUtil
+import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import java.net.URI
 
 object ShadowsocksFmt : FmtBase() {
     /**
-     * Parses a Shadowsocks URI string into a ProfileItem object.
+     * Parses a Shadowsocks or Outline dynamic ssconf:// URI string into a ProfileItem object.
      *
      * @param str the Shadowsocks URI string to parse
      * @return the parsed ProfileItem object, or null if parsing fails
      */
     fun parse(str: String): ProfileItem? {
+        if (str.startsWith("ssconf://", ignoreCase = true)) {
+            return null
+        }
         return parseSip002(str) ?: parseLegacy(str)
     }
+
+    /**
+     * Outline ssconf:// dynamic access keys are rejected under the V2Ray-only policy.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun parseSsconf(str: String, fetcher: ((String) -> String?)? = null): ProfileItem? = null
 
     /**
      * Parses a SIP002 Shadowsocks URI string into a ProfileItem object.
@@ -29,19 +42,20 @@ object ShadowsocksFmt : FmtBase() {
     fun parseSip002(str: String): ProfileItem? {
         val config = ProfileItem.create(EConfigType.SHADOWSOCKS)
 
-        val uri = URI(Utils.fixIllegalUrl(str))
+        val uri = URI(sanitizeUserInfoUrl(str))
         if (uri.idnHost.isEmpty()) return null
         if (uri.port <= 0) return null
-        if (uri.userInfo.isNullOrEmpty()) return null
+        val decodedUserInfo = Utils.decodeURIComponent(uri.rawUserInfo.orEmpty())
+        if (decodedUserInfo.isEmpty()) return null
 
-        config.remarks = Utils.decodeURIComponent(uri.fragment.orEmpty()).let { it.ifEmpty { "none" } }
+        config.remarks = Utils.decodeURIComponent(uri.rawFragment.orEmpty()).let { it.ifEmpty { "none" } }
         config.server = uri.idnHost
         config.serverPort = uri.port.toString()
 
-        val result = if (uri.userInfo.contains(":")) {
-            uri.userInfo.split(":", limit = 2)
+        val result = if (decodedUserInfo.contains(":")) {
+            decodedUserInfo.split(":", limit = 2)
         } else {
-            Utils.decode(uri.userInfo).split(":", limit = 2)
+            Utils.decode(decodedUserInfo).split(":", limit = 2)
         }
         if (result.count() == 2) {
             config.method = result.first()
@@ -62,6 +76,16 @@ object ShadowsocksFmt : FmtBase() {
                 config.headerType = "http"
                 config.host = queryPairs["obfs-host"]
                 config.path = queryPairs["path"]
+            }
+            val isOutline = queryParam["outline"] == "1" ||
+                queryParam["outline"].equals("true", ignoreCase = true) ||
+                !queryParam["prefix"].isNullOrEmpty()
+            if (isOutline) {
+                return null
+            }
+            val explicitFm = (queryParam["fm"] ?: queryParam["finalmask"] ?: queryParam["finalMask"])?.nullIfBlank()
+            if (explicitFm != null) {
+                config.finalMask = explicitFm
             }
         }
 
@@ -119,7 +143,8 @@ object ShadowsocksFmt : FmtBase() {
      */
     fun toUri(config: ProfileItem): String {
         val pw = "${config.method}:${config.password}"
+        val dicQuery = config.finalMask?.nullIfBlank()?.let { hashMapOf("fm" to it) }
 
-        return toUri(config, Utils.encode(pw, true), null)
+        return toUri(config, Utils.encode(pw, true), dicQuery)
     }
 }

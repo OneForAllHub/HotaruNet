@@ -2,6 +2,7 @@ package com.v2ray.ang.core
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.V2rayConfig.OutboundBean
 import com.v2ray.ang.dto.entities.ProfileItem
@@ -64,20 +65,28 @@ object CoreOutboundBuilder {
                 muxEnabled = false
             }
 
+            val isGamingMode = MmkvManager.decodeSettingsBool(AppConfig.PREF_HOTARU_GAMING_MODE, false)
             if (muxEnabled) {
                 outbound.mux?.enabled = true
-                outbound.mux?.concurrency = MmkvManager.decodeSettingsString(AppConfig.PREF_MUX_CONCURRENCY, "8").orEmpty().toInt()
-                outbound.mux?.xudpConcurrency = MmkvManager.decodeSettingsString(AppConfig.PREF_MUX_XUDP_CONCURRENCY, AppConfig.DEFAULT_MUX_XUDP_CONCURRENCY).orEmpty().toInt()
-                outbound.mux?.xudpProxyUDP443 = MmkvManager.decodeSettingsString(AppConfig.PREF_MUX_XUDP_QUIC, "reject")
+                outbound.mux?.concurrency = MmkvManager.decodeSettingsString(AppConfig.PREF_MUX_CONCURRENCY, "8").orEmpty().trim().toIntOrNull() ?: 8
+                val xudpConf = MmkvManager.decodeSettingsString(AppConfig.PREF_MUX_XUDP_CONCURRENCY, AppConfig.DEFAULT_MUX_XUDP_CONCURRENCY).orEmpty().trim().toIntOrNull()
+                    ?: AppConfig.DEFAULT_MUX_XUDP_CONCURRENCY.toIntOrNull()
+                    ?: 8
+                outbound.mux?.xudpConcurrency = if (isGamingMode) 16 else xudpConf
+                outbound.mux?.xudpProxyUDP443 = if (isGamingMode) "allow" else MmkvManager.decodeSettingsString(AppConfig.PREF_MUX_XUDP_QUIC, "reject")
                 if (protocol.equals(EConfigType.VLESS.name, true) && outbound.settings?.flow?.isNotEmpty() == true) {
                     outbound.mux?.concurrency = -1
                 }
             } else {
                 outbound.mux?.enabled = false
                 outbound.mux?.concurrency = -1
+                if (isGamingMode && (protocol.equals(EConfigType.VLESS.name, true) || protocol.equals(EConfigType.VMESS.name, true))) {
+                    outbound.mux?.xudpConcurrency = 16
+                    outbound.mux?.xudpProxyUDP443 = "allow"
+                }
             }
 
-            applyTcpLatencyDefaults(outbound)
+            applyTcpLatencyDefaults(outbound, isGamingMode)
 
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to update outbound with global settings", e)
@@ -86,7 +95,7 @@ object CoreOutboundBuilder {
         return true
     }
 
-    internal fun applyTcpLatencyDefaults(outbound: OutboundBean) {
+    internal fun applyTcpLatencyDefaults(outbound: OutboundBean, isGamingMode: Boolean = false) {
         val protocol = outbound.protocol
         if (!protocol.equals(EConfigType.WIREGUARD.name, true)
             && !protocol.equals(EConfigType.HYSTERIA2.name, true)
@@ -94,10 +103,18 @@ object CoreOutboundBuilder {
             && !protocol.equals(EConfigType.MASQUE.name, true)
             && !protocol.equals("freedom", true)
         ) {
-            // Disable Nagle delay and keep carrier NAT bindings alive across idle chats (helps Telegram load instantaneously)
             val sockopt = outbound.ensureSockopt()
-            if (sockopt.TcpNoDelay == null) sockopt.TcpNoDelay = true
-            if (sockopt.tcpKeepAliveIdle == null) sockopt.tcpKeepAliveIdle = 25
+            sockopt.TcpNoDelay = true
+            if (isGamingMode) {
+                sockopt.tcpKeepAliveIdle = 12
+                sockopt.tcpKeepAliveInterval = 10
+                sockopt.tcpMptcp = false
+                if (sockopt.domainStrategy.isNullOrBlank()) {
+                    sockopt.domainStrategy = "UseIPv4"
+                }
+            } else {
+                if (sockopt.tcpKeepAliveIdle == null) sockopt.tcpKeepAliveIdle = 25
+            }
         }
     }
 
@@ -137,12 +154,15 @@ object CoreOutboundBuilder {
 
     // ── Per-protocol builders — implementations are identical to each *Fmt.toOutbound ──
 
+    private fun parsePort(raw: String?): Int? = raw?.trim()?.toIntOrNull()?.takeIf { it in 1..65535 }
+
     private fun toOutboundVmess(profileItem: ProfileItem): OutboundBean? {
+        val port = parsePort(profileItem.serverPort) ?: return null
         val outboundBean = createInitOutbound(EConfigType.VMESS)
 
         outboundBean?.settings?.let { settings ->
             settings.address = getServerAddress(profileItem)
-            settings.port = profileItem.serverPort.orEmpty().toInt()
+            settings.port = port
             settings.id = profileItem.password.orEmpty()
             settings.security = profileItem.method
             settings.level = AppConfig.DEFAULT_LEVEL
@@ -160,11 +180,12 @@ object CoreOutboundBuilder {
     }
 
     private fun toOutboundVless(profileItem: ProfileItem): OutboundBean? {
+        val port = parsePort(profileItem.serverPort) ?: return null
         val outboundBean = createInitOutbound(EConfigType.VLESS)
 
         outboundBean?.settings?.let { settings ->
             settings.address = getServerAddress(profileItem)
-            settings.port = profileItem.serverPort.orEmpty().toInt()
+            settings.port = port
             settings.id = profileItem.password.orEmpty()
             settings.encryption = profileItem.method
             settings.flow = profileItem.flow
@@ -183,11 +204,12 @@ object CoreOutboundBuilder {
     }
 
     private fun toOutboundShadowsocks(profileItem: ProfileItem): OutboundBean? {
+        val port = parsePort(profileItem.serverPort) ?: return null
         val outboundBean = createInitOutbound(EConfigType.SHADOWSOCKS)
 
         outboundBean?.settings?.let { settings ->
             settings.address = getServerAddress(profileItem)
-            settings.port = profileItem.serverPort.orEmpty().toInt()
+            settings.port = port
             settings.password = profileItem.password
             settings.method = profileItem.method
             settings.level = AppConfig.DEFAULT_LEVEL
@@ -205,11 +227,12 @@ object CoreOutboundBuilder {
     }
 
     private fun toOutboundTrojan(profileItem: ProfileItem): OutboundBean? {
+        val port = parsePort(profileItem.serverPort) ?: return null
         val outboundBean = createInitOutbound(EConfigType.TROJAN)
 
         outboundBean?.settings?.let { settings ->
             settings.address = getServerAddress(profileItem)
-            settings.port = profileItem.serverPort.orEmpty().toInt()
+            settings.port = port
             settings.password = profileItem.password
             settings.flow = profileItem.flow
             settings.level = AppConfig.DEFAULT_LEVEL
@@ -227,11 +250,12 @@ object CoreOutboundBuilder {
     }
 
     private fun toOutboundSocks(profileItem: ProfileItem): OutboundBean? {
+        val port = parsePort(profileItem.serverPort) ?: return null
         val outboundBean = createInitOutbound(EConfigType.SOCKS)
 
         outboundBean?.settings?.let { settings ->
             settings.address = getServerAddress(profileItem)
-            settings.port = profileItem.serverPort.orEmpty().toInt()
+            settings.port = port
             settings.level = AppConfig.DEFAULT_LEVEL
             if (profileItem.username.isNotNullEmpty()) {
                 settings.user = profileItem.username.orEmpty()
@@ -243,11 +267,12 @@ object CoreOutboundBuilder {
     }
 
     private fun toOutboundHttp(profileItem: ProfileItem): OutboundBean? {
+        val port = parsePort(profileItem.serverPort) ?: return null
         val outboundBean = createInitOutbound(EConfigType.HTTP)
 
         outboundBean?.settings?.let { settings ->
             settings.address = getServerAddress(profileItem)
-            settings.port = profileItem.serverPort.orEmpty().toInt()
+            settings.port = port
             settings.level = AppConfig.DEFAULT_LEVEL
             if (profileItem.username.isNotNullEmpty()) {
                 settings.user = profileItem.username.orEmpty()
@@ -317,13 +342,14 @@ object CoreOutboundBuilder {
     }
 
     private fun toOutboundHysteria2(profileItem: ProfileItem): OutboundBean? {
+        val port = parsePort(profileItem.serverPort) ?: return null
         val outboundBean = createInitOutbound(EConfigType.HYSTERIA2) ?: return null
         profileItem.network = NetworkType.HYSTERIA.type
         profileItem.alpn = "h3"
 
         outboundBean.settings?.let { server ->
             server.address = getServerAddress(profileItem)
-            server.port = profileItem.serverPort.orEmpty().toInt()
+            server.port = port
             server.version = 2
         }
 
@@ -547,7 +573,10 @@ object CoreOutboundBuilder {
                 sni = host
                 xhttpSetting.path = path ?: "/"
                 xhttpSetting.mode = xhttpMode
-                xhttpSetting.extra = JsonUtil.parseString(xhttpExtra)
+                val trimmedExtra = xhttpExtra?.trim()
+                xhttpSetting.extra = if (!trimmedExtra.isNullOrEmpty() && trimmedExtra.startsWith("{") && trimmedExtra.endsWith("}")) {
+                    runCatching { JsonParser.parseString(trimmedExtra) }.getOrNull()?.takeIf { it.isJsonObject }
+                } else null
                 streamSettings.xhttpSettings = xhttpSetting
             }
 
@@ -657,8 +686,8 @@ object CoreOutboundBuilder {
                 streamSettings.finalmask = finalmask
             }
         }
-        finalMask?.let {
-            val parsedFinalMask = JsonUtil.parseString(finalMask)
+        finalMask?.trim()?.takeIf { it.startsWith("{") && it.endsWith("}") }?.let { fmStr ->
+            val parsedFinalMask = runCatching { JsonParser.parseString(fmStr) }.getOrNull()?.takeIf { it.isJsonObject }
             if (parsedFinalMask != null) {
                 streamSettings.finalmask = parsedFinalMask
             } else {
@@ -732,15 +761,19 @@ object CoreOutboundBuilder {
             if (!fragmentEnabled) {
                 return true
             }
-            // Apply tlshello fragmentation strictly for standard TLS outbounds (WS/gRPC/XHTTP/Trojan/VMess+TLS)
-            // so Iranian SNI DPI is bypassed while REALITY native Chrome camouflage remains unfragmented.
-            if (streamSettings.security != AppConfig.TLS) {
+            // Apply tlshello fragmentation strictly for TCP-based TLS outbounds (WS/gRPC/XHTTP/Trojan/VMess+TLS).
+            // Never attach a TCP fragment mask to UDP QUIC transports (MASQUE / Hysteria2) or REALITY.
+            if (streamSettings.security != AppConfig.TLS ||
+                streamSettings.network == NetworkType.MASQUE.type ||
+                streamSettings.network == NetworkType.HYSTERIA.type
+            ) {
                 return true
             }
             if (streamSettings.sockopt?.dialerProxy.isNotNullEmpty()) {
                 return true
             }
 
+            val isGamingMode = MmkvManager.decodeSettingsBool(AppConfig.PREF_HOTARU_GAMING_MODE, false)
             val packets =
                 MmkvManager.decodeSettingsString(AppConfig.PREF_FRAGMENT_PACKETS) ?: "tlshello"
 
@@ -748,23 +781,9 @@ object CoreOutboundBuilder {
                 type = "fragment",
                 settings = OutboundBean.StreamSettingsBean.FinalMaskBean.MaskBean.MaskSettingsBean(
                     packets = packets,
-                    length = MmkvManager.decodeSettingsString(AppConfig.PREF_FRAGMENT_LENGTH)
-                        ?: "100-200",
-                    delay = MmkvManager.decodeSettingsString(AppConfig.PREF_FRAGMENT_INTERVAL)
-                        ?: "10-20",
-                    maxSplit = MmkvManager.decodeSettingsString(AppConfig.PREF_FRAGMENT_MAXSPLIT)
-                        ?: "10"
-                )
-            )
-            val noiseMask = OutboundBean.StreamSettingsBean.FinalMaskBean.MaskBean(
-                type = "noise",
-                settings = OutboundBean.StreamSettingsBean.FinalMaskBean.MaskBean.MaskSettingsBean(
-                    noise = listOf(
-                        OutboundBean.StreamSettingsBean.FinalMaskBean.MaskBean.MaskSettingsBean.NoiseMaskBean(
-                            rand = "10-20",
-                            delay = "10-16",
-                        )
-                    )
+                    length = if (isGamingMode) "120-240" else (MmkvManager.decodeSettingsString(AppConfig.PREF_FRAGMENT_LENGTH) ?: "100-200"),
+                    delay = if (isGamingMode) "1-3" else (MmkvManager.decodeSettingsString(AppConfig.PREF_FRAGMENT_INTERVAL) ?: "5-10"),
+                    maxSplit = if (isGamingMode) "3" else (MmkvManager.decodeSettingsString(AppConfig.PREF_FRAGMENT_MAXSPLIT) ?: "6"),
                 )
             )
 
@@ -787,8 +806,8 @@ object CoreOutboundBuilder {
                 finalMaskObj.add(scope, newArray)
             }
 
+            // Only attach TCP tlshello fragment on TCP-based TLS outbounds (never inject 10-16ms UDP noise jitter on game UDP flows!)
             appendMask("tcp", fragmentMask)
-            appendMask("udp", noiseMask)
             streamSettings.finalmask = finalMaskObj
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to update outbound fragment", e)

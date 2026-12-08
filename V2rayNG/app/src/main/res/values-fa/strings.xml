@@ -25,6 +25,7 @@
     <string name="toast_services_stop">توقف سرویس</string>
     <string name="toast_services_success">سرویس با موفقیت شروع شد</string>
     <string name="toast_services_failure">شروع سرویس با شکست مواجه شد</string>
+    <string name="toast_smart_connect_failed">سرور سالمی روی این اینترنت پیدا نشد — دوباره اتصال را بزنید</string>
 
     <!--ServerActivity-->
     <string name="title_server">فایل کانفیگ</string>

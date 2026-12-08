@@ -31,7 +31,7 @@ import kotlin.coroutines.resume
 
 internal object RealPingExecutionLimiter {
     private val customMutex = Mutex()
-    private val probeSemaphore = Semaphore(8)
+    private val probeSemaphore = Semaphore(32)
 
     suspend fun <T> run(configType: EConfigType, block: suspend () -> T): T {
         return if (configType == EConfigType.CUSTOM) {

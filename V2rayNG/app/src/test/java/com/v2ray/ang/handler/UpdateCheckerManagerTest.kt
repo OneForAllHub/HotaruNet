@@ -92,4 +92,46 @@ class UpdateCheckerManagerTest {
         assertTrue(forCurrentUsers.checkedOk)
         assertFalse(forCurrentUsers.hasUpdate)
     }
+
+    @Test
+    fun `parseUpdateResponse rejects spoofed htmlUrl and untrusted asset downloadUrl and extracts sha256`() {
+        val validSha = "a".repeat(64)
+        val spoofedJson = """
+            {
+              "tag_name": "v2.3.49",
+              "html_url": "https://github.com/OneForAllHub/HotaruNet.evil.com/releases/tag/v2.3.49",
+              "body": "Security update",
+              "assets": [
+                {
+                  "name": "HotaruNet_2.3.49_universal.apk",
+                  "browser_download_url": "https://evil.example.com/HotaruNet_2.3.49_universal.apk",
+                  "digest": "sha256:$validSha"
+                }
+              ]
+            }
+        """.trimIndent()
+        val spoofRes = UpdateCheckerManager.parseUpdateResponse(spoofedJson, currentVersion = "2.3.48")
+        assertTrue(spoofRes.hasUpdate)
+        assertEquals("https://github.com/OneForAllHub/HotaruNet/releases/latest", spoofRes.releasePageUrl)
+        assertEquals("https://github.com/OneForAllHub/HotaruNet/releases/latest", spoofRes.downloadUrl)
+
+        val validJson = """
+            {
+              "tag_name": "v2.3.49",
+              "html_url": "https://github.com/OneForAllHub/HotaruNet/releases/tag/v2.3.49",
+              "body": "Security update",
+              "assets": [
+                {
+                  "name": "HotaruNet_2.3.49_universal.apk",
+                  "browser_download_url": "https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.49/HotaruNet_2.3.49_universal.apk",
+                  "digest": "sha256:$validSha"
+                }
+              ]
+            }
+        """.trimIndent()
+        val validRes = UpdateCheckerManager.parseUpdateResponse(validJson, currentVersion = "2.3.48")
+        assertTrue(validRes.hasUpdate)
+        assertEquals(validSha, validRes.expectedSha256)
+        assertTrue(HotaruApkUpdater.isPermittedDownloadUrl(validRes.downloadUrl!!))
+    }
 }
