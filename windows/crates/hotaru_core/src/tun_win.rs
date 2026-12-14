@@ -282,26 +282,28 @@ pub async fn remote_connect_tun(
         return Err("TUN Mode is only available on Windows; use System Proxy or No Proxy mode on Linux.".to_string());
     }
     #[cfg(windows)]
-    let (pipe, token) = ensure_elevated_tun_channel(cancel_flag).await?;
-    let (client_id, telemetry_seq, gaming_mode) =
-        with_state(|s| (s.client_id.clone(), s.telemetry_seq, s.gaming_mode));
-    match send_pipe_request_timeout(
-        &pipe,
-        &IpcRequest::ConnectTun {
-            token,
-            force_rescan,
-            gaming_mode: Some(gaming_mode),
-            direct_apps_enabled: Some(direct_apps_enabled),
-            direct_apps: Some(direct_apps),
-            client_id: Some(client_id),
-            telemetry_seq: Some(telemetry_seq),
-        },
-        Duration::from_secs(90),
-    )
-    .await?
     {
-        IpcResponse::Ok { snapshot } => Ok(snapshot),
-        IpcResponse::Err { message } => Err(message),
+        let (pipe, token) = ensure_elevated_tun_channel(cancel_flag).await?;
+        let (client_id, telemetry_seq, gaming_mode) =
+            with_state(|s| (s.client_id.clone(), s.telemetry_seq, s.gaming_mode));
+        match send_pipe_request_timeout(
+            &pipe,
+            &IpcRequest::ConnectTun {
+                token,
+                force_rescan,
+                gaming_mode: Some(gaming_mode),
+                direct_apps_enabled: Some(direct_apps_enabled),
+                direct_apps: Some(direct_apps),
+                client_id: Some(client_id),
+                telemetry_seq: Some(telemetry_seq),
+            },
+            Duration::from_secs(90),
+        )
+        .await?
+        {
+            IpcResponse::Ok { snapshot } => Ok(snapshot),
+            IpcResponse::Err { message } => Err(message),
+        }
     }
 }
 
