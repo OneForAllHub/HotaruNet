@@ -232,6 +232,16 @@ To protect infrastructure resilience and user security:
 
 ---
 
+## 🔏 Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Committers, Reviewers, and Approvers:** Project maintainer(s) of [OneForAllHub](https://github.com/OneForAllHub).
+- **Build & Signing Pipeline:** Official Windows release binaries (`HotaruNet.exe`, `hotaru_service.exe`, `libhotarucore.dll`) are built reproducibly on GitHub-hosted runners via [windows-release.yml](.github/workflows/windows-release.yml).
+- **Privacy Policy:** See [PRIVACY.md](PRIVACY.md). HotaruNet never logs browsing history, DNS queries, or user IP addresses; only an anonymous random session UUID is used for aggregate active-client counts.
+
+---
+
 ## 📲 Community & Credits
 
 - **Official Releases:** [GitHub Releases](https://github.com/OneForAllHub/HotaruNet/releases/latest)
