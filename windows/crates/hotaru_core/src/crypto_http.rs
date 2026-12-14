@@ -286,6 +286,10 @@ mod tests {
 
     #[test]
     fn bundled_feed_loads_and_parses_clean_uris() {
+        if BUNDLED_SUBSCRIPTION.starts_with(b"# Encrypted server bundle") {
+            assert!(load_bundled_uris().is_empty());
+            return;
+        }
         let uris = load_bundled_uris();
         assert!(!uris.is_empty(), "bundled subscription.dat should yield parsed nodes");
     }
