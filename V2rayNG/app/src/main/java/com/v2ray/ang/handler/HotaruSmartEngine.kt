@@ -296,6 +296,92 @@ object HotaruSmartEngine {
     private const val HOT_BACKUP_TTL_MS = 120_000L
     private const val PREWARM_COOLDOWN_MS = 2 * 60_000L
     private const val FRAGILE_PENALTY_MS = 1200L
+    private const val WARM_CACHE_MAX = 8
+    private const val WARM_CACHE_TTL_MS = 24 * 60 * 60_000L
+
+    internal data class WarmWinnerEntry(
+        val guid: String,
+        val identity: String,
+        val network: String,
+        val wireBps: Long,
+        val savedAtMs: Long,
+    )
+
+    internal fun profileWarmIdentity(profile: ProfileItem?): String {
+        val srv = profile?.server?.trim()?.lowercase().orEmpty()
+        val port = profile?.serverPort?.trim().orEmpty()
+        if (srv.isEmpty() || port.isEmpty()) return ""
+        return "${profile?.configType?.name.orEmpty()}|$srv:$port"
+    }
+
+    private fun loadWarmWinners(): List<WarmWinnerEntry> {
+        return runCatching {
+            val raw = MmkvManager.decodeSettingsString(AppConfig.PREF_HOTARU_WARM_WINNERS)
+            if (raw.isNullOrBlank()) emptyList()
+            else JsonUtil.fromJsonSafe(raw, Array<WarmWinnerEntry>::class.java)?.toList().orEmpty()
+        }.getOrDefault(emptyList())
+    }
+
+    private fun upsertWarmWinners(winners: List<VerifiedCandidate>, scanNet: String, nowMs: Long) {
+        runCatching {
+            val merged = loadWarmWinners()
+                .filter { it.savedAtMs > 0L && nowMs >= it.savedAtMs && nowMs - it.savedAtMs <= WARM_CACHE_TTL_MS && it.identity.isNotEmpty() }
+                .toMutableList()
+            winners.take(WARM_CACHE_MAX).forEach { w ->
+                val id = profileWarmIdentity(w.profile)
+                if (id.isNotEmpty() && w.wireBps > 0L) {
+                    merged.removeAll { it.identity == id }
+                    merged.add(
+                        WarmWinnerEntry(
+                            guid = w.guid,
+                            identity = id,
+                            network = scanNet,
+                            wireBps = w.wireBps,
+                            savedAtMs = nowMs,
+                        )
+                    )
+                }
+            }
+            val finalEntries = merged
+                .sortedWith(compareByDescending<WarmWinnerEntry> { it.wireBps }.thenByDescending { it.savedAtMs })
+                .take(WARM_CACHE_MAX)
+            MmkvManager.encodeSettings(AppConfig.PREF_HOTARU_WARM_WINNERS, JsonUtil.toJson(finalEntries))
+        }
+    }
+
+    internal fun matchWarmWinnerGuids(
+        warmEntries: List<WarmWinnerEntry>,
+        activeGuids: Collection<String>,
+        scanNet: String,
+        blacklisted: Set<String>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<String> {
+        if (warmEntries.isEmpty() || activeGuids.isEmpty()) return emptyList()
+        val activeSet = HashSet<String>(activeGuids.size)
+        val byIdentity = HashMap<String, String>(activeGuids.size)
+        for (guid in activeGuids) {
+            if (guid in blacklisted) continue
+            activeSet.add(guid)
+            val id = profileWarmIdentity(MmkvManager.decodeServerConfig(guid))
+            if (id.isNotEmpty() && !byIdentity.containsKey(id)) {
+                byIdentity[id] = guid
+            }
+        }
+        val out = LinkedHashSet<String>(WARM_CACHE_MAX)
+        for (entry in warmEntries) {
+            if (entry.savedAtMs <= 0L || nowMs < entry.savedAtMs || nowMs - entry.savedAtMs > WARM_CACHE_TTL_MS) continue
+            if (scanNet.isNotEmpty() && entry.network.isNotEmpty() && entry.network != scanNet) continue
+            val matched = when {
+                entry.guid in activeSet -> entry.guid
+                entry.identity.isNotEmpty() -> byIdentity[entry.identity]
+                else -> null
+            }
+            if (!matched.isNullOrEmpty()) {
+                out.add(matched)
+            }
+        }
+        return out.toList()
+    }
 
     internal data class HotBackupEntry(
         val guid: String,
@@ -1251,13 +1337,22 @@ object HotaruSmartEngine {
             // Stage 0 (Client-Side Fast-Path): verify previously proven winners on the active network
             // with real payload throughput BEFORE running a full pool TCP sweep.
             val activeGuidSet = nonBlacklistedGuids.toHashSet()
+            val blacklistedNow = activeBlacklistedSet(nowMs)
             val lastWinnerGuid = MmkvManager.decodeSettingsString(AppConfig.PREF_HOTARU_LAST_WINNER_GUID)
-            val verifiedHistory = getVerifiedServerGuids()
+            val warmMatchedGuids = matchWarmWinnerGuids(
+                warmEntries = loadWarmWinners(),
+                activeGuids = nonBlacklistedGuids,
+                scanNet = scanNetwork,
+                blacklisted = blacklistedNow,
+                nowMs = nowMs,
+            )
+            val warmMatchedSet = warmMatchedGuids.toHashSet()
+            val verifiedHistory = (warmMatchedGuids + getVerifiedServerGuids()).distinct()
             val fastPathRawGuids = selectFastPathGuids(
                 lastWinnerGuid = lastWinnerGuid,
                 verifiedGuids = verifiedHistory,
                 activeGuids = activeGuidSet,
-                blacklisted = activeBlacklistedSet(nowMs),
+                blacklisted = blacklistedNow,
                 limit = FAST_PATH_MAX_CANDIDATES,
             )
             val fastPathEligible = fastPathRawGuids.filter { guid ->
@@ -1265,7 +1360,7 @@ object HotaruSmartEngine {
                 val q = ev?.let { HotaruHealthPolicy.throughputQuality(sampleHistory(it, nowMs), nowMs) }
                 val freshEvidence = ev != null && HotaruHealthPolicy.isFresh(ev.measuredAt, nowMs, ttl = 30 * 60_000L)
                 val freshWinner = guid == lastWinnerGuid && (q?.latestFast == true || freshEvidence)
-                freshWinner || (q?.confirmedFast == true) || (q?.latestFast == true) || freshEvidence
+                (guid in warmMatchedSet) || freshWinner || (q?.confirmedFast == true) || (q?.latestFast == true) || freshEvidence
             }
             if (fastPathEligible.isNotEmpty()) {
                 _connectStageFlow.value = ConnectStage.SPEED_TEST_WAVE_1
@@ -2727,6 +2822,7 @@ object HotaruSmartEngine {
             limit = 16,
         )
         persistVerifiedGuids(verifiedGuids, nowMs)
+        upsertWarmWinners(rankedWinners, scanNet, nowMs)
         MmkvManager.setSelectServer(winner.guid)
         MmkvManager.encodeSettings(AppConfig.PREF_HOTARU_LAST_WINNER_GUID, winner.guid)
         MmkvManager.encodeServerTestDelayMillis(winner.guid, winner.delayMs)

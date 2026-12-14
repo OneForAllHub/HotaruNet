@@ -38,6 +38,85 @@ const SHOOTOUT_PROBE_BYTES: i32 = 65_536;
 const SUSTAINED_STREAM_BYTES: i32 = 65_536;
 const FAST_PATH_MAX_CANDIDATES: usize = 6;
 const FAST_PATH_MIN_WIRE_BPS: i64 = 96_000;
+const WARM_CACHE_MAX: usize = 8;
+const WARM_CACHE_TTL_MS: i64 = 24 * 60 * 60_000;
+
+fn profile_warm_identity(p: &ProfileItem) -> String {
+    format!(
+        "{:?}|{}:{}",
+        p.config_type,
+        p.server.trim().to_ascii_lowercase(),
+        p.server_port
+    )
+}
+
+fn upsert_warm_winners(
+    existing: &mut Vec<crate::storage::WarmWinnerEntry>,
+    winners: &[VerifiedCandidate],
+    net_key: &str,
+    now: i64,
+) {
+    existing.retain(|e| {
+        e.saved_at_ms > 0
+            && now >= e.saved_at_ms
+            && now - e.saved_at_ms <= WARM_CACHE_TTL_MS
+            && !e.identity.is_empty()
+    });
+    for w in winners.iter().take(WARM_CACHE_MAX) {
+        let id = profile_warm_identity(&w.profile);
+        if id.is_empty() || w.speed_bps <= 0 {
+            continue;
+        }
+        existing.retain(|e| e.identity != id);
+        existing.push(crate::storage::WarmWinnerEntry {
+            guid: w.profile.guid.clone(),
+            identity: id,
+            network: net_key.to_string(),
+            speed_bps: w.speed_bps,
+            saved_at_ms: now,
+        });
+    }
+    existing.sort_by(|a, b| b.speed_bps.cmp(&a.speed_bps).then_with(|| b.saved_at_ms.cmp(&a.saved_at_ms)));
+    existing.truncate(WARM_CACHE_MAX);
+}
+
+pub fn match_warm_cache_guids(
+    warm_winners: &[crate::storage::WarmWinnerEntry],
+    pool: &[ProfileItem],
+    net_key: &str,
+    blacklisted: &HashSet<String>,
+    now: i64,
+) -> Vec<String> {
+    let mut by_guid: HashMap<&str, &ProfileItem> = HashMap::with_capacity(pool.len());
+    let mut by_identity: HashMap<String, &ProfileItem> = HashMap::with_capacity(pool.len());
+    for p in pool {
+        if blacklisted.contains(&p.guid) {
+            continue;
+        }
+        by_guid.insert(p.guid.as_str(), p);
+        by_identity.entry(profile_warm_identity(p)).or_insert(p);
+    }
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for w in warm_winners {
+        if w.saved_at_ms <= 0 || now < w.saved_at_ms || now - w.saved_at_ms > WARM_CACHE_TTL_MS {
+            continue;
+        }
+        if !net_key.is_empty() && !w.network.is_empty() && w.network != net_key {
+            continue;
+        }
+        let matched = by_guid
+            .get(w.guid.as_str())
+            .copied()
+            .or_else(|| by_identity.get(&w.identity).copied());
+        if let Some(p) = matched {
+            if seen.insert(p.guid.clone()) {
+                out.push(p.guid.clone());
+            }
+        }
+    }
+    out
+}
 const HOT_BACKUP_MAX: usize = 3;
 const HOT_BACKUP_TTL_MS: i64 = 120_000;
 const MIN_SATISFICING_WIRE_BPS: i64 = 80_000;
@@ -1682,6 +1761,7 @@ fn commit_winners(
         s.last_scan_ms = now;
         s.last_winner_guid = winner_guid;
         s.verified_guids = verified_guids;
+        upsert_warm_winners(&mut s.warm_winners, winners, &net.network_key, now);
     });
     SelectionResult {
         winner: best.profile.clone(),
@@ -2438,7 +2518,23 @@ pub async fn select_best_server(
                     }
                 }
             }
-            (lw, s.verified_guids.clone(), scan_fresh, eligible)
+            let warm_guids = match_warm_cache_guids(
+                &s.warm_winners,
+                &non_blacklisted,
+                &net.network_key,
+                &bl_fp,
+                now_fp,
+            );
+            let mut merged_verified = warm_guids.clone();
+            for g in &warm_guids {
+                eligible.insert(g.clone());
+            }
+            for g in &s.verified_guids {
+                if !merged_verified.contains(g) {
+                    merged_verified.push(g.clone());
+                }
+            }
+            (lw, merged_verified, scan_fresh, eligible)
         });
         let fast_profiles = select_fast_path_profiles(
             last_winner.as_deref(),
@@ -3027,5 +3123,38 @@ mod tests {
         );
         let ids: Vec<&str> = selected.iter().map(|p| p.guid.as_str()).collect();
         assert_eq!(ids, vec!["node-alt"]);
+    }
+
+    #[test]
+    fn warm_winner_cache_matches_across_guid_regeneration() {
+        let now = 1_700_000_000_000i64;
+        let mut orig = create_direct_dpi_profile();
+        orig.guid = "old-guid-1".to_string();
+        orig.server = "198.51.100.42".to_string();
+        orig.server_port = 443;
+
+        let mut warm = Vec::new();
+        let cand = VerifiedCandidate {
+            profile: orig,
+            delay_ms: 95,
+            pure_rtt_ms: 90,
+            speed_bps: 1_200_000,
+            score: 120_000,
+        };
+        upsert_warm_winners(&mut warm, &[cand], "net-x", now);
+        assert_eq!(warm.len(), 1);
+
+        let mut refreshed = create_direct_dpi_profile();
+        refreshed.guid = "new-guid-99".to_string();
+        refreshed.server = "198.51.100.42".to_string();
+        refreshed.server_port = 443;
+
+        let bl = HashSet::new();
+        let matched = match_warm_cache_guids(&warm, &[refreshed], "net-x", &bl, now + 3_600_000);
+        assert_eq!(matched, vec!["new-guid-99"]);
+
+        // Expired entries (>24h) must not be returned
+        let expired = match_warm_cache_guids(&warm, &[], "net-x", &bl, now + WARM_CACHE_TTL_MS + 1);
+        assert!(expired.is_empty());
     }
 }

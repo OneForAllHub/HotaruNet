@@ -222,10 +222,57 @@ mod win_proxy {
 
 #[cfg(not(windows))]
 mod win_proxy {
-    pub fn read_current_proxy() -> Result<(u32, Option<String>, Option<String>), String> {
-        Ok((0, None, None))
+    use std::process::Command;
+
+    fn run_gsettings(args: &[&str]) -> Option<String> {
+        let out = Command::new("gsettings").args(args).output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        Some(String::from_utf8_lossy(&out.stdout).trim().trim_matches('\'').to_string())
     }
-    pub fn apply_proxy(_enable: u32, _server: Option<&str>, _bypass: Option<&str>) -> Result<(), String> {
+
+    pub fn read_current_proxy() -> Result<(u32, Option<String>, Option<String>), String> {
+        let mode = match run_gsettings(&["get", "org.gnome.system.proxy", "mode"]) {
+            Some(m) => m,
+            None => return Ok((0, None, None)),
+        };
+        if mode != "manual" {
+            return Ok((0, None, None));
+        }
+        let host = run_gsettings(&["get", "org.gnome.system.proxy.http", "host"]).unwrap_or_default();
+        let port = run_gsettings(&["get", "org.gnome.system.proxy.http", "port"]).unwrap_or_default();
+        let server = if !host.is_empty() && port != "0" && !port.is_empty() {
+            Some(format!("{host}:{port}"))
+        } else {
+            None
+        };
+        Ok((1, server, None))
+    }
+
+    pub fn apply_proxy(enable: u32, server: Option<&str>, _bypass: Option<&str>) -> Result<(), String> {
+        if Command::new("gsettings").arg("--version").output().is_err() {
+            return Err("Desktop system proxy requires gsettings (GNOME/GTK); use No Proxy mode instead".to_string());
+        }
+        if enable == 0 {
+            let _ = run_gsettings(&["set", "org.gnome.system.proxy", "mode", "none"]);
+            return Ok(());
+        }
+        let Some(ep) = server else {
+            return Err("Missing proxy endpoint".to_string());
+        };
+        let (host, port) = ep.rsplit_once(':').unwrap_or(("127.0.0.1", "10809"));
+        let _ = run_gsettings(&["set", "org.gnome.system.proxy", "mode", "manual"]);
+        let _ = run_gsettings(&["set", "org.gnome.system.proxy.http", "host", host]);
+        let _ = run_gsettings(&["set", "org.gnome.system.proxy.http", "port", port]);
+        let _ = run_gsettings(&["set", "org.gnome.system.proxy.https", "host", host]);
+        let _ = run_gsettings(&["set", "org.gnome.system.proxy.https", "port", port]);
+        let _ = run_gsettings(&[
+            "set",
+            "org.gnome.system.proxy",
+            "ignore-hosts",
+            "['localhost', '127.0.0.0/8', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']",
+        ]);
         Ok(())
     }
 }

@@ -1,0 +1,168 @@
+name: Linux Release Build
+
+on:
+  workflow_dispatch: {}
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-linux:
+    name: Build Linux x86_64 (.deb & .tar.gz)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri & WebKit dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            dpkg
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'windows/go_core/go.mod'
+          cache-dependency-path: 'windows/go_core/go.sum'
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+
+      - name: Read package version
+        id: meta
+        run: |
+          VER=$(grep -m1 '^version' windows/Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "HotaruNet Linux version: $VER"
+
+      - name: Test & build Go core (libhotarucore.so)
+        run: |
+          mkdir -p windows/bin/assets
+          cd windows/go_core
+          go test ./...
+          CGO_ENABLED=1 go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o ../bin/libhotarucore.so .
+          rm -f ../bin/libhotarucore.h
+
+      - name: Download official geoip.dat & geosite.dat
+        run: |
+          curl -fsSL --retry 3 -o windows/bin/assets/geoip.dat \
+            https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat
+          curl -fsSL --retry 3 -o windows/bin/assets/geosite.dat \
+            https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat
+
+      - name: Run Rust unit tests (hotaru_guard + hotaru_core)
+        env:
+          HOTARU_AES_KEY: ${{ secrets.HOTARU_AES_KEY }}
+          HOTARU_SUB_URL: ${{ secrets.HOTARU_SUB_URL }}
+          HOTARU_MIRROR_RAW: ${{ secrets.HOTARU_MIRROR_RAW }}
+          HOTARU_MIRROR_CDN: ${{ secrets.HOTARU_MIRROR_CDN }}
+          HOTARU_MIRROR_CDN_MAIN: ${{ secrets.HOTARU_MIRROR_CDN_MAIN }}
+          HOTARU_TELEMETRY_URL: ${{ secrets.HOTARU_TELEMETRY_URL }}
+          HOTARU_TELEMETRY_SECRET: ${{ secrets.HOTARU_TELEMETRY_SECRET }}
+        run: |
+          cd windows
+          cargo test -p hotaru_guard --lib
+          cargo test -p hotaru_core --lib
+
+      - name: Build hotaru_desktop release binary
+        env:
+          HOTARU_AES_KEY: ${{ secrets.HOTARU_AES_KEY }}
+          HOTARU_SUB_URL: ${{ secrets.HOTARU_SUB_URL }}
+          HOTARU_MIRROR_RAW: ${{ secrets.HOTARU_MIRROR_RAW }}
+          HOTARU_MIRROR_CDN: ${{ secrets.HOTARU_MIRROR_CDN }}
+          HOTARU_MIRROR_CDN_MAIN: ${{ secrets.HOTARU_MIRROR_CDN_MAIN }}
+          HOTARU_TELEMETRY_URL: ${{ secrets.HOTARU_TELEMETRY_URL }}
+          HOTARU_TELEMETRY_SECRET: ${{ secrets.HOTARU_TELEMETRY_SECRET }}
+        run: |
+          cd windows
+          cargo build --release -p hotaru_desktop
+
+      - name: Package .tar.gz and .deb bundles
+        run: |
+          VER="${{ steps.meta.outputs.version }}"
+          OUT_DIR="dist-linux"
+          mkdir -p "$OUT_DIR"
+
+          # 1. Portable tar.gz
+          STAGE="hotarunet-linux-portable"
+          mkdir -p "$STAGE/assets"
+          cp windows/target/release/hotaru_desktop "$STAGE/hotarunet"
+          chmod +x "$STAGE/hotarunet"
+          cp windows/bin/libhotarucore.so "$STAGE/"
+          cp windows/bin/assets/geoip.dat "$STAGE/assets/"
+          cp windows/bin/assets/geosite.dat "$STAGE/assets/"
+          cp windows/crates/hotaru_desktop/icons/icon.png "$STAGE/hotarunet.png"
+          tar -czf "$OUT_DIR/HotaruNet_v${VER}_linux_x86_64.tar.gz" -C "$STAGE" .
+
+          # 2. Debian (.deb) package
+          DEB="deb-pkg"
+          mkdir -p "$DEB/DEBIAN" \
+                   "$DEB/usr/bin" \
+                   "$DEB/usr/lib/hotarunet/assets" \
+                   "$DEB/usr/share/applications" \
+                   "$DEB/usr/share/icons/hicolor/128x128/apps"
+          cp windows/target/release/hotaru_desktop "$DEB/usr/bin/hotarunet"
+          chmod 755 "$DEB/usr/bin/hotarunet"
+          cp windows/bin/libhotarucore.so "$DEB/usr/lib/hotarunet/libhotarucore.so"
+          cp windows/bin/assets/geoip.dat "$DEB/usr/lib/hotarunet/assets/"
+          cp windows/bin/assets/geosite.dat "$DEB/usr/lib/hotarunet/assets/"
+          cp windows/crates/hotaru_desktop/icons/icon.png "$DEB/usr/share/icons/hicolor/128x128/apps/hotarunet.png"
+
+          cat > "$DEB/usr/share/applications/hotarunet.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=HotaruNet
+          Comment=Autonomous Zero-Config VPN Client
+          Exec=/usr/bin/hotarunet
+          Icon=hotarunet
+          Terminal=false
+          Type=Application
+          Categories=Network;
+          EOF
+
+          cat > "$DEB/DEBIAN/control" <<EOF
+          Package: hotarunet
+          Version: ${VER}
+          Section: net
+          Priority: optional
+          Architecture: amd64
+          Maintainer: OneForAllHub <https://github.com/OneForAllHub/HotaruNet>
+          Depends: libwebkit2gtk-4.1-0, libgtk-3-0
+          Description: HotaruNet Autonomous Zero-Config Proxy Client
+           High-throughput Xray-core desktop client with automated speed testing and failover.
+          EOF
+
+          dpkg-deb --build "$DEB" "$OUT_DIR/HotaruNet_v${VER}_linux_amd64.deb"
+          sha256sum "$OUT_DIR"/*
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotaru-linux-bundles
+          path: dist-linux/*
+          if-no-files-found: error

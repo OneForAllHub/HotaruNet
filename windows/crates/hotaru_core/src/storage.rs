@@ -47,6 +47,18 @@ pub struct TierNetworkStat {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct WarmWinnerEntry {
+    pub guid: String,
+    pub identity: String,
+    #[serde(default)]
+    pub network: String,
+    #[serde(default)]
+    pub speed_bps: i64,
+    #[serde(default)]
+    pub saved_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProxyBackup {
     pub active: bool,
     pub prev_enable: u32,
@@ -91,6 +103,8 @@ pub struct HotaruPersistedState {
     pub last_scan_ms: i64,
     #[serde(default)]
     pub verified_guids: Vec<String>,
+    #[serde(default)]
+    pub warm_winners: Vec<WarmWinnerEntry>,
     pub cached_uris: Vec<String>,
     pub warp_priv_key: Option<String>,
     pub warp_client_id: Option<String>,
@@ -133,6 +147,7 @@ impl Default for HotaruPersistedState {
             last_feed_sha256: String::new(),
             last_scan_ms: 0,
             verified_guids: Vec::new(),
+            warm_winners: Vec::new(),
             cached_uris: Vec::new(),
             warp_priv_key: None,
             warp_client_id: None,
@@ -317,8 +332,14 @@ impl CrossProcessLock {
 }
 
 pub fn app_data_dir() -> PathBuf {
+    #[cfg(windows)]
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(not(windows))]
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .unwrap_or_else(std::env::temp_dir);
     let dir = base.join("HotaruNet");
     let _ = fs::create_dir_all(&dir);
@@ -326,7 +347,14 @@ pub fn app_data_dir() -> PathBuf {
 }
 
 fn state_file_path() -> PathBuf {
-    app_data_dir().join("hotaru_state.dpapi")
+    #[cfg(windows)]
+    {
+        app_data_dir().join("hotaru_state.dpapi")
+    }
+    #[cfg(not(windows))]
+    {
+        app_data_dir().join("hotaru_state.json")
+    }
 }
 
 fn current_disk_mtime() -> Option<std::time::SystemTime> {
@@ -386,6 +414,11 @@ fn save_to_disk(state: &HotaruPersistedState) {
         let path = state_file_path();
         let tmp = app_data_dir().join(format!("hotaru_state_{}.tmp", std::process::id()));
         if fs::write(&tmp, &blob).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+            }
             let _ = fs::rename(&tmp, &path);
             if let Ok(mut g) = LAST_KNOWN_MTIME.get_or_init(|| Mutex::new(None)).lock() {
                 *g = current_disk_mtime();
@@ -418,6 +451,7 @@ pub fn mutate_state<R>(f: impl FnOnce(&mut HotaruPersistedState) -> R) -> R {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn dpapi_roundtrip_encrypts_and_decrypts() {
         let msg = b"hotaru-secret-node-cache-v1";

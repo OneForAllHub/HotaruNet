@@ -22,7 +22,7 @@ pub fn build_anti_sniff_direct_client_bound(
         .no_proxy()
         .timeout(Duration::from_millis(timeout_ms))
         .connect_timeout(Duration::from_millis(timeout_ms.min(4000)))
-        .user_agent("HotaruNet-Windows/2.3.48");
+        .user_agent("HotaruNet-Desktop/2.3.49");
     if let Some(ip) = local_ip {
         b = b.local_address(ip);
     }

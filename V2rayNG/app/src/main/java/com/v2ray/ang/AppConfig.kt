@@ -62,6 +62,7 @@ object AppConfig {
     const val PREF_FIRST_RUN_LANGUAGE_CHOSEN = "pref_first_run_language_chosen"
     const val PREF_FIRST_CONNECT_GUIDE_SHOWN = "pref_first_connect_guide_shown"
     const val PREF_HOTARU_LAST_WINNER_GUID = "pref_hotaru_last_winner_guid"
+    const val PREF_HOTARU_WARM_WINNERS = "pref_hotaru_warm_winners"
     const val PREF_HOTARU_GAMING_MODE = "pref_hotaru_gaming_mode"
     const val PREF_HOTARU_LIVE_DOWN_BYTES = "pref_hotaru_live_down_bytes"
     const val PREF_HOTARU_LIVE_UP_BYTES = "pref_hotaru_live_up_bytes"

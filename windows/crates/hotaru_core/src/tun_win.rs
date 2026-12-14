@@ -276,6 +276,12 @@ pub async fn remote_connect_tun(
     direct_apps: Vec<String>,
     cancel_flag: &AtomicBool,
 ) -> Result<IpcStatusSnapshot, String> {
+    #[cfg(not(windows))]
+    {
+        let _ = (force_rescan, direct_apps_enabled, direct_apps, cancel_flag);
+        return Err("TUN Mode is only available on Windows; use System Proxy or No Proxy mode on Linux.".to_string());
+    }
+    #[cfg(windows)]
     let (pipe, token) = ensure_elevated_tun_channel(cancel_flag).await?;
     let (client_id, telemetry_seq, gaming_mode) =
         with_state(|s| (s.client_id.clone(), s.telemetry_seq, s.gaming_mode));

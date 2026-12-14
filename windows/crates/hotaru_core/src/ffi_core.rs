@@ -105,6 +105,11 @@ unsafe impl Sync for CoreLibrary {}
 
 static GLOBAL_CORE: OnceLock<Result<Arc<CoreLibrary>, String>> = OnceLock::new();
 
+#[cfg(windows)]
+const CORE_LIB_NAME: &str = "libhotarucore.dll";
+#[cfg(not(windows))]
+const CORE_LIB_NAME: &str = "libhotarucore.so";
+
 fn candidate_dll_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if let Ok(explicit) = std::env::var("HOTARU_CORE_DLL") {
@@ -112,14 +117,24 @@ fn candidate_dll_paths() -> Vec<PathBuf> {
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            paths.push(dir.join("libhotarucore.dll"));
-            paths.push(dir.join("bin").join("libhotarucore.dll"));
+            paths.push(dir.join(CORE_LIB_NAME));
+            paths.push(dir.join("bin").join(CORE_LIB_NAME));
+            #[cfg(not(windows))]
+            {
+                paths.push(dir.join("../lib/hotarunet").join(CORE_LIB_NAME));
+                paths.push(dir.join("../lib").join(CORE_LIB_NAME));
+            }
         }
     }
-    paths.push(PathBuf::from("libhotarucore.dll"));
-    paths.push(PathBuf::from("bin/libhotarucore.dll"));
-    paths.push(PathBuf::from("../../bin/libhotarucore.dll"));
-    paths.push(PathBuf::from("go_core/build/libhotarucore.dll"));
+    #[cfg(not(windows))]
+    {
+        paths.push(PathBuf::from("/usr/lib/hotarunet").join(CORE_LIB_NAME));
+        paths.push(PathBuf::from("/usr/local/lib/hotarunet").join(CORE_LIB_NAME));
+    }
+    paths.push(PathBuf::from(CORE_LIB_NAME));
+    paths.push(PathBuf::from("bin").join(CORE_LIB_NAME));
+    paths.push(PathBuf::from("../../bin").join(CORE_LIB_NAME));
+    paths.push(PathBuf::from("go_core/build").join(CORE_LIB_NAME));
     paths
 }
 
@@ -161,7 +176,7 @@ impl CoreLibrary {
                         }
                     }
                 }
-                Err("libhotarucore.dll not found next to executable".to_string())
+                Err(format!("{CORE_LIB_NAME} not found next to executable"))
             })
             .clone()
     }

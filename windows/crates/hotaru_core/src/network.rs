@@ -255,5 +255,42 @@ unsafe fn pwstr_to_string(ptr: *const u16) -> String {
 
 #[cfg(not(windows))]
 pub fn detect_physical_network() -> PhysicalNetworkInfo {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(route_txt) = std::fs::read_to_string("/proc/net/route") {
+            for line in route_txt.lines().skip(1) {
+                let cols: Vec<&str> = line.split_whitespace().collect();
+                if cols.len() >= 4 && cols[1] == "00000000" {
+                    let iface = cols[0];
+                    if is_virtual_or_vpn_adapter(iface, iface) {
+                        continue;
+                    }
+                    let gw = u32::from_str_radix(cols[2], 16)
+                        .ok()
+                        .map(|raw| std::net::Ipv4Addr::from(raw.to_be()));
+                    let is_wifi = std::path::Path::new(&format!("/sys/class/net/{iface}/wireless")).exists()
+                        || iface.starts_with("wl");
+                    let kind = if is_wifi { NetworkKind::Wifi } else { NetworkKind::Ethernet };
+                    let mtu = kind.mtu();
+                    return PhysicalNetworkInfo {
+                        kind,
+                        mtu,
+                        if_index: 0,
+                        local_ipv4: None,
+                        friendly_name: iface.to_string(),
+                        adapter_guid: iface.to_string(),
+                        network_key: hash_network_identity_with_gw(iface, kind, gw),
+                        summary_en: format!("{} • MTU {}", kind.label_en(), mtu),
+                        summary_fa: format!("{} • MTU {}", kind.label_fa(), mtu),
+                        has_internet: true,
+                    };
+                }
+            }
+            return PhysicalNetworkInfo {
+                has_internet: false,
+                ..Default::default()
+            };
+        }
+    }
     PhysicalNetworkInfo::default()
 }

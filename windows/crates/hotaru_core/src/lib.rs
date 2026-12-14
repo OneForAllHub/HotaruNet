@@ -905,7 +905,17 @@ pub fn find_assets_dir() -> Option<PathBuf> {
         if let Some(dir) = exe.parent() {
             cands.push(dir.join("assets"));
             cands.push(dir.to_path_buf());
+            #[cfg(not(windows))]
+            {
+                cands.push(dir.join("../lib/hotarunet/assets"));
+                cands.push(dir.join("../lib/assets"));
+            }
         }
+    }
+    #[cfg(not(windows))]
+    {
+        cands.push(PathBuf::from("/usr/lib/hotarunet/assets"));
+        cands.push(PathBuf::from("/usr/local/lib/hotarunet/assets"));
     }
     cands.push(PathBuf::from("assets"));
     cands.push(PathBuf::from("bin"));
