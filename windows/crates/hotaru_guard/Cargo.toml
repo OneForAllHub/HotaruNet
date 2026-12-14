@@ -1,0 +1,12 @@
+[package]
+name = "hotaru_guard"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aes-gcm = "0.10"
+base64 = "0.22"
+zeroize = { version = "1.8", features = ["derive"] }
+
+[build-dependencies]
+rand = "0.8"

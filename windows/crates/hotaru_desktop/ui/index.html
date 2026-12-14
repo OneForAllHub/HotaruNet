@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HotaruNet</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <canvas id="backdrop"></canvas>
+
+  <main class="shell">
+    <!-- Top Bar -->
+    <header class="top-bar">
+      <div class="brand-col">
+        <div class="brand-title">HotaruNet</div>
+        <div class="brand-sub" id="brandSub">SMART AUTO-PILOT</div>
+      </div>
+
+      <div class="top-actions">
+        <button class="pill-btn telegram-pill" id="btnTelegram" type="button" dir="ltr">
+          <svg class="ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z"/>
+          </svg>
+          <span>@OneForAllHub</span>
+        </button>
+
+        <button class="pill-btn lang-pill" id="btnLang" type="button" dir="ltr">
+          <span id="langFa" class="lang-opt">FA</span>
+          <span class="lang-sep">/</span>
+          <span id="langEn" class="lang-opt active">EN</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Center Hero -->
+    <section class="hero">
+      <div class="status-pill" id="statusPill">
+        <span class="dot" id="statusDot"></span>
+        <span id="statusText">SMART AUTO-PILOT READY</span>
+      </div>
+
+      <div class="firefly-badge" id="fireflyBadge">
+        <span class="firefly-dot-wrap">
+          <span class="firefly-halo" id="fireflyHalo"></span>
+          <span class="firefly-core" id="fireflyCore"></span>
+        </span>
+        <span id="fireflyText">✨ 0 people watching the fireflies tonight</span>
+      </div>
+
+      <button class="orb-btn" id="btnConnect" type="button" aria-label="Connect">
+        <span class="orb-glow" id="orbGlow"></span>
+        <span class="orb-outer-ring" id="orbOuter"></span>
+        <span class="orb-inner" id="orbInner">
+          <svg class="power-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <path d="M12 3v9" />
+            <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+          </svg>
+          <span class="orb-label" id="orbLabel">CONNECT</span>
+
+          <div class="orb-mascot-wrap hidden" id="orbMascotWrap">
+            <img id="orbMascotGif" class="orb-mascot-gif" src="assets/stage1_sync.gif" alt="Connecting Stage" />
+            <span class="orb-stage-badge" id="orbStageBadge" dir="ltr">1/4 • SYNC</span>
+          </div>
+        </span>
+      </button>
+
+      <!-- Live 4-Stage Connecting Card (Animated Robot Progress) -->
+      <div class="stage-card hidden" id="stageCard">
+        <div class="stage-card-top">
+          <span class="stage-pill" id="stagePill">STAGE 1/4</span>
+          <span class="stage-title" id="stageTitle">Robot is hunting fresh servers!</span>
+        </div>
+        <div class="stage-bars" dir="ltr">
+          <span class="stage-bar" id="stageBar1"></span>
+          <span class="stage-bar" id="stageBar2"></span>
+          <span class="stage-bar" id="stageBar3"></span>
+          <span class="stage-bar" id="stageBar4"></span>
+        </div>
+        <div class="stage-sub" id="stageSub">Stage 1: Updating fresh nodes from cloud mirrors</div>
+      </div>
+
+      <!-- Idle hint / Connected timer & traffic -->
+      <div class="hero-sub" id="heroSubIdle">
+        <span id="idleHint">Click once for autonomous fastest connection</span>
+      </div>
+
+      <div class="hero-sub hidden" id="heroSubConnected">
+        <div class="connected-top-row">
+          <div class="duration-text" id="durationText" dir="ltr">00:00:00</div>
+          <div class="active-method-pill hidden" id="activeMethodPill" dir="ltr">
+            <span class="method-bolt">⚡</span>
+            <span id="activeMethodVal">VLESS REALITY</span>
+          </div>
+        </div>
+        <div class="connected-action-row">
+          <div class="traffic-pill" dir="ltr">
+            <span class="arrow-down">↓</span>
+            <span id="downText">0 B</span>
+            <span class="traffic-dot"></span>
+            <span class="arrow-up">↑</span>
+            <span id="upText">0 B</span>
+          </div>
+          <button class="switch-route-btn" id="btnSwitchRoute" type="button">
+            <span class="switch-ico" id="switchRouteIco">🔄</span>
+            <span id="switchRouteText">Switch Route</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="error-banner hidden" id="errorBanner"></div>
+    </section>
+
+    <!-- Bottom Cards & Actions -->
+    <section class="bottom-area">
+      <!-- Local Proxy Endpoints Card (Prominent in No Proxy mode when connected) -->
+      <div class="local-proxy-card hidden" id="localProxyCard">
+        <div class="local-proxy-header">
+          <span class="local-proxy-title" id="localProxyTitle">LOCAL PROXY ACTIVE • MANUAL APP SETUP</span>
+          <span class="local-ip-pill" id="localIpPill" dir="ltr">IP: 127.0.0.1</span>
+        </div>
+        <div class="local-proxy-endpoints" dir="ltr">
+          <button class="proxy-endpoint-btn" id="copySocksBtn" type="button" title="Copy SOCKS5 address">
+            <span class="proto-tag socks-tag">SOCKS5</span>
+            <span class="endpoint-val" id="socksEndpointText">127.0.0.1:10808</span>
+            <span class="copy-hint" id="socksCopyHint">COPY</span>
+          </button>
+          <button class="proxy-endpoint-btn" id="copyHttpBtn" type="button" title="Copy HTTP proxy address">
+            <span class="proto-tag http-tag">HTTP</span>
+            <span class="endpoint-val" id="httpEndpointText">127.0.0.1:10809</span>
+            <span class="copy-hint" id="httpCopyHint">COPY</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Gaming Mode (Beta) + Per-App Direct Bypass Selector -->
+      <div class="quick-controls-row dual">
+        <button class="quick-pill gaming-pill" id="btnGamingMode" type="button">
+          <span>🎮</span>
+          <span id="gamingModeText">Gaming Mode</span>
+          <span class="beta-chip" id="gamingBetaChip">BETA</span>
+        </button>
+        <button class="quick-pill direct-apps-pill" id="btnDirectApps" type="button">
+          <span>🖥️</span>
+          <span id="directAppsText">Direct Apps</span>
+        </button>
+      </div>
+
+      <!-- Clean Windows Mode Switch (System Proxy vs No Proxy vs TUN Mode) -->
+      <div class="mode-switch" id="modeSwitch" role="group">
+        <button class="mode-chip active" id="modeProxy" type="button">System Proxy</button>
+        <button class="mode-chip" id="modeNoProxy" type="button">No Proxy</button>
+        <button class="mode-chip" id="modeTun" type="button">TUN Mode</button>
+      </div>
+
+      <div class="smart-card" id="smartCard">
+        <div class="smart-card-top">
+          <div class="autopilot-tag">
+            <span class="mini-dot" id="cardDot"></span>
+            <span id="cardAutoPilot">AUTO-PILOT</span>
+          </div>
+          <div class="shield-pill" id="shieldPill">5-RULE SHIELD</div>
+        </div>
+        <div class="smart-headline" id="cardHeadline">Zero-Config Adaptive Tunnel</div>
+        <div class="smart-detail" id="cardDetail">Auto Network • MTU 1380</div>
+      </div>
+
+      <footer class="footer-bar">
+        <button class="footer-btn about-btn" id="btnAbout" type="button">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"/>
+            <path d="M12 16v-4"/>
+            <path d="M12 8h.01"/>
+          </svg>
+          <span id="aboutBtnText">About</span>
+        </button>
+
+        <button class="footer-btn creator-btn" id="btnCreator" type="button">
+          <svg class="ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z"/>
+          </svg>
+          <span id="creatorBtnText">Contact Creator</span>
+        </button>
+
+        <button class="footer-btn star-btn" id="btnStar" type="button">
+          <svg class="ico" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-1.05-.01-1.9-2.78.62-3.37-1.21-3.37-1.21-.45-1.19-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.35 1.12 2.92.85.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.31.1-2.73 0 0 .84-.27 2.75 1.05a9.35 9.35 0 0 1 5 0c1.91-1.32 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/>
+          </svg>
+          <span id="starBtnText">Star ⭐</span>
+        </button>
+      </footer>
+    </section>
+  </main>
+
+  <!-- First Run Language Prompt -->
+  <div class="modal-backdrop hidden" id="langModal">
+    <div class="modal-card modal-cyan">
+      <div class="modal-icon-circle">🌐</div>
+      <div class="modal-center-title">CHOOSE LANGUAGE</div>
+      <div class="modal-center-sub">انتخاب زبان برنامه</div>
+      <div class="modal-muted">Please choose your preferred language<br/>لطفاً زبان مورد نظر خود را مشخص کنید</div>
+
+      <button class="lang-choice selected" id="chooseEn" type="button">
+        <div class="lang-choice-left">
+          <span class="flag">🇬🇧</span>
+          <div>
+            <div class="lang-choice-title">English <span class="badge-mint">Default</span></div>
+            <div class="lang-choice-desc">Standard international interface</div>
+          </div>
+        </div>
+        <span class="radio-dot"></span>
+      </button>
+
+      <button class="lang-choice" id="chooseFa" type="button">
+        <div class="lang-choice-left">
+          <span class="flag">🇮🇷</span>
+          <div>
+            <div class="lang-choice-title"><bdi>فارسی</bdi>&#x200E; (Persian)</div>
+            <div class="lang-choice-desc">رابط کاربری کاملاً فارسی</div>
+          </div>
+        </div>
+        <span class="radio-dot"></span>
+      </button>
+
+      <button class="primary-btn cyan-btn" id="confirmLangBtn" type="button">CONTINUE / ادامه</button>
+    </div>
+  </div>
+
+  <!-- About & Support Dialog -->
+  <div class="modal-backdrop hidden" id="aboutModal">
+    <div class="modal-card modal-about">
+      <div class="modal-header-row">
+        <div>
+          <div class="modal-title" id="aboutTitle">About HotaruNet</div>
+          <div class="modal-ver" id="aboutVer" dir="ltr">v2.3.45 • Windows • OneForAllHub</div>
+        </div>
+        <button class="pill-btn mini-lang" id="aboutLangToggle" type="button" dir="ltr">FA / EN</button>
+      </div>
+      <p class="modal-body" id="aboutBody"></p>
+      <div class="support-box" id="aboutSupportBox"></div>
+      <button class="outline-btn update-btn hidden" id="aboutUpdateBtn" type="button"></button>
+      <button class="primary-btn amber-btn" id="aboutStarBtn" type="button"></button>
+      <button class="outline-btn creator-outline-btn" id="aboutCreatorBtn" type="button"></button>
+      <button class="outline-btn tg-btn" id="aboutTgBtn" type="button"></button>
+      <button class="text-btn" id="aboutCloseBtn" type="button"></button>
+    </div>
+  </div>
+
+  <!-- First Connect Dialog -->
+  <div class="modal-backdrop hidden" id="firstConnectModal">
+    <div class="modal-card modal-mint">
+      <div class="modal-header-row">
+        <span class="badge-pill-mint" id="firstConnBadge">✨ FIRST CONNECTION</span>
+        <button class="pill-btn mini-lang" id="firstConnLangToggle" type="button" dir="ltr">FA / EN</button>
+      </div>
+      <div class="modal-title center" id="firstConnTitle">Welcome to HotaruNet!</div>
+      <p class="modal-body" id="firstConnBody"></p>
+      <button class="primary-btn amber-btn" id="firstConnStarBtn" type="button"></button>
+      <button class="outline-btn creator-outline-btn" id="firstConnCreatorBtn" type="button"></button>
+      <button class="outline-btn tg-btn" id="firstConnTgBtn" type="button"></button>
+      <button class="text-btn mint-text" id="firstConnCloseBtn" type="button"></button>
+    </div>
+  </div>
+
+  <!-- Update Available Dialog (Matching Android HotaruUpdateDialog) -->
+  <div class="modal-backdrop hidden" id="updateModal">
+    <div class="modal-card modal-update">
+      <div class="modal-header-row">
+        <span class="badge-pill-mint" id="updateBadge">🚀 NEW RELEASE</span>
+        <button class="pill-btn mini-lang" id="updateLangToggle" type="button" dir="ltr">FA / EN</button>
+      </div>
+      <div class="modal-title" id="updateTitle">A New Version of HotaruNet Is Available!</div>
+      <div class="update-ver-box" dir="ltr">
+        <span class="ver-curr" id="updateVerCurr">v2.3.45</span>
+        <span class="ver-arrow">➔</span>
+        <span class="ver-next" id="updateVerNext">v2.3.46</span>
+      </div>
+      <div class="update-notes-box" id="updateNotes"></div>
+      <button class="primary-btn mint-gradient-btn" id="updateDownloadBtn" type="button">⬇️ DOWNLOAD UPDATE</button>
+      <button class="text-btn" id="updateDismissBtn" type="button">Remind Me Later</button>
+    </div>
+  </div>
+
+  <!-- Direct Apps (Per-Process VPN Bypass) Modal -->
+  <div class="modal-backdrop hidden" id="directAppsModal">
+    <div class="modal-card modal-cyan direct-apps-modal-card">
+      <div class="modal-header-row full-width">
+        <div class="modal-title" id="directModalTitle">Direct Apps (Bypass VPN)</div>
+        <button class="switch-toggle-btn on" id="directMasterSwitch" type="button">ON</button>
+      </div>
+      <div class="modal-muted start-align" id="directModalSub">Selected Windows apps connect directly outside the VPN tunnel.</div>
+      <div class="direct-apps-top-actions">
+        <button class="mini-action-btn browse-btn" id="btnBrowseExe" type="button">📂 Browse .exe...</button>
+        <button class="mini-action-btn clear-btn hidden" id="btnClearDirectApps" type="button">Clear</button>
+      </div>
+      <div class="direct-search-row">
+        <input class="direct-search-input" id="directSearchInput" type="text" placeholder="Search apps or enter App.exe..." autocomplete="off" />
+        <button class="direct-add-btn" id="btnAddCustomExe" type="button">+</button>
+      </div>
+      <div class="direct-apps-list" id="directAppsList"></div>
+      <div class="modal-footer-actions">
+        <button class="text-btn" id="directCancelBtn" type="button" style="flex:0.42">Cancel</button>
+        <button class="primary-btn mint-gradient-btn" id="directSaveBtn" type="button" style="flex:0.58">Save Direct Apps</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gaming Mode (Beta) Info & Confirmation Modal -->
+  <div class="modal-backdrop hidden" id="gamingBetaModal">
+    <div class="modal-card modal-amber">
+      <div class="modal-header-row full-width">
+        <div class="modal-title" id="gamingModalTitle">🎮 Gaming Mode</div>
+        <span class="badge-pill-amber" id="gamingModalBadge">🧪 EXPERIMENTAL BETA</span>
+      </div>
+      <p class="modal-body" id="gamingModalBody"></p>
+      <div class="gaming-warn-box" id="gamingModalWarn"></div>
+      <div class="modal-footer-actions">
+        <button class="text-btn" id="gamingCancelBtn" type="button" style="flex:0.38">Cancel</button>
+        <button class="primary-btn amber-btn" id="gamingConfirmBtn" type="button" style="flex:0.62">Enable Gaming Mode</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

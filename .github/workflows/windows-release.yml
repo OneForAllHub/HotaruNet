@@ -1,0 +1,184 @@
+name: Windows Release & SignPath
+
+on:
+  workflow_dispatch:
+    inputs:
+      use_garble:
+        description: 'Build libhotarucore.dll with garble obfuscation'
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Windows x64 (Unsigned)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      unsigned-artifact-id: ${{ steps.upload-unsigned-binaries.outputs.artifact-id }}
+      version: ${{ steps.meta.outputs.version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'windows/go_core/go.mod'
+          cache-dependency-path: 'windows/go_core/go.sum'
+
+      - name: Set up MSYS2 MinGW-w64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-binutils
+          path-type: inherit
+
+      - name: Set up Rust (x86_64-pc-windows-gnu)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable-x86_64-pc-windows-gnu
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+
+      - name: Read package version
+        id: meta
+        shell: pwsh
+        run: |
+          $cargoToml = Get-Content -Raw "windows/Cargo.toml"
+          $ver = if ($cargoToml -match 'version\s*=\s*"([^"]+)"') { $Matches[1] } else { "2.3.48" }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "HotaruNet Windows version: $ver"
+
+      - name: Test Go core
+        shell: pwsh
+        run: |
+          Push-Location windows/go_core
+          go test ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+      - name: Test hotaru_guard
+        shell: pwsh
+        env:
+          HOTARU_AES_KEY: ${{ secrets.HOTARU_AES_KEY }}
+          HOTARU_SUB_URL: ${{ secrets.HOTARU_SUB_URL }}
+          HOTARU_MIRROR_RAW: ${{ secrets.HOTARU_MIRROR_RAW }}
+          HOTARU_MIRROR_CDN: ${{ secrets.HOTARU_MIRROR_CDN }}
+          HOTARU_MIRROR_CDN_MAIN: ${{ secrets.HOTARU_MIRROR_CDN_MAIN }}
+          HOTARU_TELEMETRY_URL: ${{ secrets.HOTARU_TELEMETRY_URL }}
+          HOTARU_TELEMETRY_SECRET: ${{ secrets.HOTARU_TELEMETRY_SECRET }}
+        run: |
+          Push-Location windows
+          cargo +stable-x86_64-pc-windows-gnu test -p hotaru_guard --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+      - name: Build Windows binaries and bundle
+        shell: pwsh
+        env:
+          HOTARU_AES_KEY: ${{ secrets.HOTARU_AES_KEY }}
+          HOTARU_SUB_URL: ${{ secrets.HOTARU_SUB_URL }}
+          HOTARU_MIRROR_RAW: ${{ secrets.HOTARU_MIRROR_RAW }}
+          HOTARU_MIRROR_CDN: ${{ secrets.HOTARU_MIRROR_CDN }}
+          HOTARU_MIRROR_CDN_MAIN: ${{ secrets.HOTARU_MIRROR_CDN_MAIN }}
+          HOTARU_TELEMETRY_URL: ${{ secrets.HOTARU_TELEMETRY_URL }}
+          HOTARU_TELEMETRY_SECRET: ${{ secrets.HOTARU_TELEMETRY_SECRET }}
+        run: |
+          if ("${{ inputs.use_garble }}" -eq "true") {
+            go install mvdan.cc/garble@latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\build_windows.ps1 -UseGarble
+          } else {
+            powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\build_windows.ps1
+          }
+
+      - name: Stage unsigned project binaries for SignPath
+        shell: pwsh
+        run: |
+          $stage = "windows/unsigned_binaries"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item "windows/bin/HotaruNet.exe" $stage -Force
+          Copy-Item "windows/bin/hotaru_service.exe" $stage -Force
+          Copy-Item "windows/bin/libhotarucore.dll" $stage -Force
+          Get-FileHash "$stage/*" -Algorithm SHA256 | Format-Table -AutoSize
+
+      - name: Upload unsigned binaries for SignPath
+        id: upload-unsigned-binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotaru-unsigned-binaries
+          path: windows/unsigned_binaries/*
+          if-no-files-found: error
+
+      - name: Upload unsigned release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotaru-unsigned-bundle
+          path: windows/bin/HotaruNet_v*_windows_x64.zip
+          if-no-files-found: error
+
+  sign:
+    name: Sign via SignPath Foundation
+    needs: build
+    if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Download unsigned release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: hotaru-unsigned-bundle
+          path: unsigned-bundle
+
+      - name: Submit signing request to SignPath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORG_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'hotarunet' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ needs.build.outputs.unsigned-artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-binaries
+
+      - name: Repackage signed Windows release archive
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.build.outputs.version }}"
+          $zipName = "HotaruNet_v${ver}_windows_x64.zip"
+          $srcZip = Join-Path "unsigned-bundle" $zipName
+          $work = "repack"
+          Expand-Archive -Path $srcZip -DestinationPath $work -Force
+          Copy-Item "signed-binaries/HotaruNet.exe" (Join-Path $work "HotaruNet.exe") -Force
+          Copy-Item "signed-binaries/hotaru_service.exe" (Join-Path $work "hotaru_service.exe") -Force
+          Copy-Item "signed-binaries/libhotarucore.dll" (Join-Path $work "libhotarucore.dll") -Force
+          New-Item -ItemType Directory -Force "signed-bundle" | Out-Null
+          $dstZip = Join-Path "signed-bundle" $zipName
+          Compress-Archive -Path (Join-Path $work "*") -DestinationPath $dstZip -CompressionLevel Optimal
+          Get-FileHash $dstZip -Algorithm SHA256 | Format-Table -AutoSize
+
+      - name: Upload signed release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotaru-signed-bundle
+          path: signed-bundle/HotaruNet_v*_windows_x64.zip
+          if-no-files-found: error

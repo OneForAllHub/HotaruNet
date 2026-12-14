@@ -1,0 +1,17 @@
+# Build artifacts & staged native binaries
+target/
+go_core/build/
+bin/
+*.exe
+*.dll
+*.lib
+*.pdb
+*.exp
+*.h
+*.log
+
+# Local runtime state & staging
+assets/
+.cache/
+!crates/hotaru_desktop/ui/**
+!crates/hotaru_desktop/icons/**

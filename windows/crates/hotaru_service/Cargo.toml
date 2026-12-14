@@ -1,0 +1,9 @@
+[package]
+name = "hotaru_service"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+hotaru_core = { path = "../hotaru_core" }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
