@@ -82,6 +82,22 @@
         },
         {
           "@type": "Question",
+          "name": "Why does Windows show 'Windows protected your PC' (Unknown publisher) when opening HotaruNet?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "HotaruNet is a free, community-funded open-source anti-censorship VPN and does not use a paid commercial EV code-signing certificate. Because of this, Windows Defender SmartScreen shows an 'Unknown publisher' prompt on first launch. The app is 100% open-source on GitHub (OneForAllHub/HotaruNet), compiled transparently via GitHub Actions, and every release includes SHA-256 checksums. Click 'More info' and then 'Run anyway' after verifying the download came from GitHub Releases."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "چرا هنگام باز کردن نسخه ویندوز، پیام Windows protected your PC یا Unknown publisher نمایش داده می‌شود؟",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "هوتارو نت یک پروژه کاملاً رایگان و متن‌باز است و گواهی تجاری گران‌قیمت امضای کد مایکروسافت (EV Code Signing) ندارد. به همین دلیل ویندوز در اجرای اول هشدار SmartScreen (ناشر ناشناس) نشان می‌دهد که به معنی ناامن بودن برنامه نیست. تمام کدها در گیت‌هاب (OneForAllHub/HotaruNet) عمومی هستند و فایل‌ها با هش SHA-256 منتشر می‌شوند. کافی است در پنجره هشدار روی More info و سپس Run anyway کلیک کنید."
+          }
+        },
+        {
+          "@type": "Question",
           "name": "How many countries and nodes does HotaruNet publish?",
           "acceptedAnswer": {
             "@type": "Answer",
@@ -634,6 +650,10 @@
         <summary data-i18n="faq_q4">آیا به کانفیگ یا سابسکریپشن نیاز دارم؟</summary>
         <p data-i18n-html="faq_a4">خیر. HotaruNet کاملاً Zero-Config است؛ کافی است دکمه اتصال را بزنید. فید به‌صورت رمزنگاری‌شده از CDNهای در دسترس ایران دریافت می‌شود و نیازی به اکانت یا لینک اشتراک نیست.</p>
       </details>
+      <details>
+        <summary data-i18n="faq_q5">چرا ویندوز هنگام اجرا پیام «Windows protected your PC» یا «ناشر ناشناس» می‌دهد؟ آیا برنامه امن است؟</summary>
+        <p data-i18n-html="faq_a5">بله، کاملاً امن است. HotaruNet یک پروژهٔ رایگان و متن‌باز (GPL-3.0) است و گواهی تجاری امضای کد مایکروسافت (EV Code Signing) ندارد؛ به همین دلیل SmartScreen ویندوز در اولین اجرا هشدار «Unknown publisher» نشان می‌دهد. تمام کد منبع در <a href="https://github.com/OneForAllHub/HotaruNet">GitHub</a> عمومی است، بیلدها به‌صورت شفاف در GitHub Actions ساخته می‌شوند و هش SHA-256 هر نسخه منتشر می‌شود. روی <strong>More info</strong> و سپس <strong>Run anyway</strong> کلیک کنید.</p>
+      </details>
     </section>
 
     <!-- Security & Share -->
@@ -698,6 +718,8 @@
         faq_a3: "فید Cloud Hub در نسخه 2.3.48 بیش از ۲۲۰ نود سالم دارد. انتخاب نهایی بر اساس سرعت واقعی و RTT اندازه‌گیری‌شده روی اینترنت شما انجام می‌شود و هیچ کشوری از قبل ترجیح داده نمی‌شود.",
         faq_q4: "آیا به کانفیگ یا سابسکریپشن نیاز دارم؟",
         faq_a4: "خیر. HotaruNet کاملاً Zero-Config است؛ کافی است دکمه اتصال را بزنید. فید به‌صورت رمزنگاری‌شده از CDNهای در دسترس ایران دریافت می‌شود و نیازی به اکانت یا لینک اشتراک نیست.",
+        faq_q5: "چرا ویندوز هنگام اجرا پیام «Windows protected your PC» یا «ناشر ناشناس» می‌دهد؟ آیا برنامه امن است؟",
+        faq_a5: "بله، کاملاً امن است. HotaruNet یک پروژهٔ رایگان و متن‌باز (GPL-3.0) است و گواهی تجاری امضای کد مایکروسافت (EV Code Signing) ندارد؛ به همین دلیل SmartScreen ویندوز در اولین اجرا هشدار «Unknown publisher» نشان می‌دهد. تمام کد منبع در <a href='https://github.com/OneForAllHub/HotaruNet'>GitHub</a> عمومی است، بیلدها به‌صورت شفاف در GitHub Actions ساخته می‌شوند و هش SHA-256 هر نسخه منتشر می‌شود. روی <strong>More info</strong> و سپس <strong>Run anyway</strong> کلیک کنید.",
         nav_downloads: "دانلود",
         nav_engine: "موتور هوشمند",
         nav_shots: "تصاویر",
@@ -784,6 +806,8 @@
         faq_a3: "At the 2.3.48 release the Cloud Hub feed carried 220+ healthy nodes. The final pick is based on empirical download speed and RTT measured on your own connection, with no country preference.",
         faq_q4: "Do I need a subscription URL or config file?",
         faq_a4: "No. HotaruNet is fully zero-config: just tap CONNECT. The encrypted feed is fetched from Iran-accessible CDNs, with no account or subscription link required.",
+        faq_q5: "Why does Windows show 'Windows protected your PC' (Unknown publisher)? Is HotaruNet safe?",
+        faq_a5: "Yes, it is 100% safe. HotaruNet is free, open-source software (GPL-3.0) without a paid commercial EV code-signing certificate, so Windows Defender SmartScreen shows an 'Unknown publisher' prompt on first launch. All source code is public on <a href='https://github.com/OneForAllHub/HotaruNet'>GitHub</a>, binaries are built transparently by GitHub Actions, and SHA-256 checksums are published on every release. Click <strong>More info</strong> → <strong>Run anyway</strong>.",
         nav_downloads: "Downloads",
         nav_engine: "Engine",
         nav_shots: "Screenshots",

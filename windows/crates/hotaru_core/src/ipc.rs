@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::storage::TunnelMode;
+use crate::storage::{SplitTunnelMode, TunnelMode};
 
 pub const SERVICE_PIPE_NAME: &str = r"\\.\pipe\HotaruNetServiceV1";
 
@@ -23,6 +23,8 @@ pub enum IpcRequest {
         #[serde(default)]
         direct_apps: Option<Vec<String>>,
         #[serde(default)]
+        split_tunnel_mode: Option<SplitTunnelMode>,
+        #[serde(default)]
         client_id: Option<String>,
         #[serde(default)]
         telemetry_seq: Option<u64>,
@@ -33,11 +35,15 @@ pub enum IpcRequest {
         direct_apps_enabled: Option<bool>,
         #[serde(default)]
         direct_apps: Option<Vec<String>>,
+        #[serde(default)]
+        split_tunnel_mode: Option<SplitTunnelMode>,
     },
     UpdateTunOptions {
         token: String,
         direct_apps_enabled: bool,
         direct_apps: Vec<String>,
+        #[serde(default)]
+        split_tunnel_mode: Option<SplitTunnelMode>,
     },
     DisconnectTun { token: String },
     Status { token: String },

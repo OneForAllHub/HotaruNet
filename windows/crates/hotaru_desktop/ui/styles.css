@@ -1321,4 +1321,59 @@ html[dir="rtl"] .autopilot-tag {
   .smart-card { padding: 9px 12px; }
 }
 
+.split-mode-switch {
+  display: grid;
+  grid-template-columns: 0.72fr 1fr 1.28fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 13px;
+  background: var(--void-bg);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.split-mode-chip {
+  border: none;
+  border-radius: 9px;
+  padding: 7px 6px;
+  font-size: 10.6px;
+  font-weight: 700;
+  color: var(--muted-text);
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: all 0.16s ease;
+}
+
+.split-mode-chip:hover { color: #FFFFFF; }
+
+.split-mode-chip.active {
+  background: linear-gradient(135deg, #5B6CF9, #7C5CFF);
+  color: #FFFFFF;
+  box-shadow: 0 3px 12px rgba(91, 108, 249, 0.35);
+}
+
+.split-mode-desc {
+  font-size: 10.8px;
+  line-height: 1.45;
+  color: var(--muted-text);
+  text-align: start;
+  padding: 2px 2px 4px;
+}
+
+.apps-count-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--muted-text);
+  margin-inline-end: auto;
+}
+
+.security-info-btn {
+  border-color: rgba(0, 229, 255, 0.55);
+  color: var(--neon-cyan);
+  background: rgba(0, 229, 255, 0.08);
+}
+
 .hidden { display: none !important; }

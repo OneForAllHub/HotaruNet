@@ -74,6 +74,8 @@ High-performance portable client featuring **3 flexible routing modes**: **Syste
 
 > 💡 **Zero-Prerequisite Portable Build:** Runs out-of-the-box on 64-bit Windows 11 and standard Windows 10 — **no `.NET`, no `VC++ Redistributable`, and no separate driver installer required**. Only stripped custom OS editions (*Windows 10 LTSC / Lite* where Edge was completely removed) require Microsoft's 2 MB [Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/), and Administrator rights are only needed for optional **TUN Mode**.
 
+> 🛡️ **Windows SmartScreen ("Windows protected your PC" / "Unknown publisher"):** HotaruNet is a free, community-funded open-source project without a commercial EV code-signing certificate. Because the `.exe` is unsigned, Windows Defender SmartScreen may show a warning on first launch — this does **not** mean the app is unsafe. All source code is public under GPL-3.0, binaries are built transparently via GitHub Actions, and SHA-256 checksums are published on every release. When downloaded from official GitHub Releases, click **More info** → **Run anyway**.
+
 ---
 
 ### 📱 Download for Android (Smartphones & Tablets)

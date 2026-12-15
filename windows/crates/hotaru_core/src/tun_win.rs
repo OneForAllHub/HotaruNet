@@ -13,7 +13,7 @@ use crate::ipc::{
     send_pipe_request, send_pipe_request_timeout, IpcRequest, IpcResponse, IpcStatusSnapshot,
     SERVICE_PIPE_NAME,
 };
-use crate::storage::with_state;
+use crate::storage::{with_state, SplitTunnelMode};
 
 pub const WINDOWS_SERVICE_NAME: &str = "HotaruNetService";
 
@@ -274,11 +274,18 @@ pub async fn remote_connect_tun(
     force_rescan: bool,
     direct_apps_enabled: bool,
     direct_apps: Vec<String>,
+    split_tunnel_mode: SplitTunnelMode,
     cancel_flag: &AtomicBool,
 ) -> Result<IpcStatusSnapshot, String> {
     #[cfg(not(windows))]
     {
-        let _ = (force_rescan, direct_apps_enabled, direct_apps, cancel_flag);
+        let _ = (
+            force_rescan,
+            direct_apps_enabled,
+            direct_apps,
+            split_tunnel_mode,
+            cancel_flag,
+        );
         return Err("TUN Mode is only available on Windows; use System Proxy or No Proxy mode on Linux.".to_string());
     }
     #[cfg(windows)]
@@ -294,6 +301,7 @@ pub async fn remote_connect_tun(
                 gaming_mode: Some(gaming_mode),
                 direct_apps_enabled: Some(direct_apps_enabled),
                 direct_apps: Some(direct_apps),
+                split_tunnel_mode: Some(split_tunnel_mode),
                 client_id: Some(client_id),
                 telemetry_seq: Some(telemetry_seq),
             },
@@ -310,6 +318,7 @@ pub async fn remote_connect_tun(
 pub async fn remote_switch_tun(
     direct_apps_enabled: bool,
     direct_apps: Vec<String>,
+    split_tunnel_mode: SplitTunnelMode,
 ) -> Result<IpcStatusSnapshot, String> {
     let existing = {
         let g = helper_lock().lock().unwrap();
@@ -327,6 +336,7 @@ pub async fn remote_switch_tun(
             token,
             direct_apps_enabled: Some(direct_apps_enabled),
             direct_apps: Some(direct_apps),
+            split_tunnel_mode: Some(split_tunnel_mode),
         },
         Duration::from_secs(45),
     )
@@ -340,6 +350,7 @@ pub async fn remote_switch_tun(
 pub async fn remote_update_tun_options(
     direct_apps_enabled: bool,
     direct_apps: Vec<String>,
+    split_tunnel_mode: SplitTunnelMode,
 ) -> Result<IpcStatusSnapshot, String> {
     let existing = {
         let g = helper_lock().lock().unwrap();
@@ -357,6 +368,7 @@ pub async fn remote_update_tun_options(
             token,
             direct_apps_enabled,
             direct_apps,
+            split_tunnel_mode: Some(split_tunnel_mode),
         },
     )
     .await?

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use url::Url;
 use zeroize::Zeroizing;
 
-use crate::storage::{with_state, TunnelMode};
+use crate::storage::{with_state, SplitTunnelMode, TunnelMode};
 
 const EXCLUDED_SELF_HOST_SHA256: &str =
     "2a73476777f0872d13ab8f79474ce5a394045371058f18381b145f7589fd0f99";
@@ -1695,6 +1695,7 @@ pub fn sanitize_direct_app_list(apps: &[String]) -> Vec<String> {
             if is_self_executable(&s) {
                 continue;
             }
+            #[cfg(windows)]
             if !s.to_ascii_lowercase().ends_with(".exe") {
                 s.push_str(".exe");
             }
@@ -1704,9 +1705,9 @@ pub fn sanitize_direct_app_list(apps: &[String]) -> Vec<String> {
     out
 }
 
-/// Expands user-selected direct apps into Xray `routing.rules[].process` match tokens.
-/// Emits normalized slash paths (when given) plus exact & case-normalized `.exe` process stems
-/// so Xray's `ProcessNameMatcher` matches reliably across both System Proxy and TUN modes.
+/// Expands user-selected split-tunnel apps into Xray `routing.rules[].process` match tokens.
+/// Emits normalized slash paths (when given) plus platform-appropriate process names
+/// so Xray's `ProcessNameMatcher` matches reliably across Windows and Linux.
 pub fn expand_direct_process_tokens(enabled: bool, apps: &[String]) -> Vec<String> {
     if !enabled || apps.is_empty() {
         return Vec::new();
@@ -1723,21 +1724,30 @@ pub fn expand_direct_process_tokens(enabled: bool, apps: &[String]) -> Vec<Strin
         if fname.is_empty() || is_self_executable(&fname) {
             continue;
         }
-        let stem = if fname.len() > 4 && fname[fname.len() - 4..].eq_ignore_ascii_case(".exe") {
-            &fname[..fname.len() - 4]
-        } else {
-            fname.as_str()
-        };
-        if stem.is_empty() {
-            continue;
+        #[cfg(windows)]
+        {
+            let stem = if fname.len() > 4 && fname[fname.len() - 4..].eq_ignore_ascii_case(".exe") {
+                &fname[..fname.len() - 4]
+            } else {
+                fname.as_str()
+            };
+            if stem.is_empty() {
+                continue;
+            }
+            push_unique(&mut tokens, format!("{stem}.exe"));
+            let lower = stem.to_ascii_lowercase();
+            push_unique(&mut tokens, format!("{lower}.exe"));
+            let mut chars = lower.chars();
+            if let Some(first) = chars.next() {
+                let cap = format!("{}{}.exe", first.to_ascii_uppercase(), chars.as_str());
+                push_unique(&mut tokens, cap);
+            }
         }
-        push_unique(&mut tokens, format!("{stem}.exe"));
-        let lower = stem.to_ascii_lowercase();
-        push_unique(&mut tokens, format!("{lower}.exe"));
-        let mut chars = lower.chars();
-        if let Some(first) = chars.next() {
-            let cap = format!("{}{}.exe", first.to_ascii_uppercase(), chars.as_str());
-            push_unique(&mut tokens, cap);
+        #[cfg(not(windows))]
+        {
+            let lower = fname.to_ascii_lowercase();
+            push_unique(&mut tokens, fname);
+            push_unique(&mut tokens, lower);
         }
     }
     tokens
@@ -1751,16 +1761,20 @@ pub fn build_runtime_config_json(
     mtu: u16,
     bind_interface: Option<&str>,
 ) -> Option<Zeroizing<String>> {
-    let direct_procs =
-        with_state(|s| expand_direct_process_tokens(s.direct_apps_enabled, &s.direct_apps));
-    build_runtime_config_json_with_options(
+    let (split_mode, split_procs) = with_state(|s| {
+        let m = s.effective_split_tunnel_mode();
+        let enabled = m != SplitTunnelMode::Off;
+        (m, expand_direct_process_tokens(enabled, &s.direct_apps))
+    });
+    build_runtime_config_json_with_split(
         p,
         mode,
         socks_port,
         http_port,
         mtu,
         bind_interface,
-        &direct_procs,
+        split_mode,
+        &split_procs,
     )
 }
 
@@ -1772,6 +1786,33 @@ pub fn build_runtime_config_json_with_options(
     mtu: u16,
     bind_interface: Option<&str>,
     direct_processes: &[String],
+) -> Option<Zeroizing<String>> {
+    let split_mode = if direct_processes.is_empty() {
+        SplitTunnelMode::Off
+    } else {
+        SplitTunnelMode::AllExceptSelected
+    };
+    build_runtime_config_json_with_split(
+        p,
+        mode,
+        socks_port,
+        http_port,
+        mtu,
+        bind_interface,
+        split_mode,
+        direct_processes,
+    )
+}
+
+pub fn build_runtime_config_json_with_split(
+    p: &ProfileItem,
+    mode: TunnelMode,
+    socks_port: u16,
+    http_port: u16,
+    mtu: u16,
+    bind_interface: Option<&str>,
+    split_mode: SplitTunnelMode,
+    split_processes: &[String],
 ) -> Option<Zeroizing<String>> {
     // In TUN mode, Xray's `autoOutboundsInterface: "auto"` dynamically binds
     // sockets to the active default NIC; static pinning is unnecessary and hurts Wi-Fi<->LAN switching.
@@ -1855,14 +1896,27 @@ pub fn build_runtime_config_json_with_options(
     rule_list.push(json!({ "type": "field", "outboundTag": "direct", "ip": ["geoip:private"] }));
     rule_list
         .push(json!({ "type": "field", "outboundTag": "direct", "domain": ["geosite:private"] }));
-    if !direct_processes.is_empty() {
-        rule_list.push(json!({
-            "type": "field",
-            "outboundTag": "direct",
-            "process": direct_processes
-        }));
+    match split_mode {
+        SplitTunnelMode::OnlySelected if !split_processes.is_empty() => {
+            rule_list.push(json!({
+                "type": "field",
+                "outboundTag": "proxy",
+                "process": split_processes
+            }));
+            rule_list.push(json!({ "type": "field", "outboundTag": "direct", "network": "tcp,udp" }));
+        }
+        SplitTunnelMode::AllExceptSelected if !split_processes.is_empty() => {
+            rule_list.push(json!({
+                "type": "field",
+                "outboundTag": "direct",
+                "process": split_processes
+            }));
+            rule_list.push(json!({ "type": "field", "outboundTag": "proxy", "network": "tcp,udp" }));
+        }
+        _ => {
+            rule_list.push(json!({ "type": "field", "outboundTag": "proxy", "network": "tcp,udp" }));
+        }
     }
-    rule_list.push(json!({ "type": "field", "outboundTag": "proxy", "network": "tcp,udp" }));
 
     let dns_servers = vec![
         json!({ "address": "tcp://1.1.1.1" }),
@@ -2099,5 +2153,64 @@ mod tests {
             xhttp_out["streamSettings"]["xhttpSettings"]["extra"]["xmux"]["maxConcurrency"],
             4
         );
+    }
+
+    #[test]
+    fn split_tunnel_modes_generate_correct_xray_rules() {
+        let item = parse_uri("vless://11111111-1111-1111-1111-111111111111@203.0.113.10:443?type=tcp&security=tls&sni=cdn.example.com#TestSplit").expect("parse");
+        let procs = vec!["curl.exe".to_string()];
+
+        // 1. Off -> default catch-all is proxy, no process rule
+        let off_raw = build_runtime_config_json_with_split(
+            &item,
+            TunnelMode::Tun,
+            10808,
+            10809,
+            1380,
+            None,
+            SplitTunnelMode::Off,
+            &procs,
+        )
+        .expect("off");
+        let off_json: Value = serde_json::from_str(&off_raw).expect("json");
+        let off_rules = off_json["routing"]["rules"].as_array().unwrap();
+        assert!(!off_rules.iter().any(|r| r.get("process").is_some()));
+        assert_eq!(off_rules.last().unwrap()["outboundTag"], "proxy");
+
+        // 2. AllExceptSelected -> selected processes go direct, catch-all goes proxy
+        let except_raw = build_runtime_config_json_with_split(
+            &item,
+            TunnelMode::Tun,
+            10808,
+            10809,
+            1380,
+            None,
+            SplitTunnelMode::AllExceptSelected,
+            &procs,
+        )
+        .expect("all except");
+        let except_json: Value = serde_json::from_str(&except_raw).expect("json");
+        let except_rules = except_json["routing"]["rules"].as_array().unwrap();
+        let proc_rule = except_rules.iter().find(|r| r.get("process").is_some()).unwrap();
+        assert_eq!(proc_rule["outboundTag"], "direct");
+        assert_eq!(except_rules.last().unwrap()["outboundTag"], "proxy");
+
+        // 3. OnlySelected -> selected processes go proxy, catch-all goes direct
+        let only_raw = build_runtime_config_json_with_split(
+            &item,
+            TunnelMode::Tun,
+            10808,
+            10809,
+            1380,
+            None,
+            SplitTunnelMode::OnlySelected,
+            &procs,
+        )
+        .expect("only selected");
+        let only_json: Value = serde_json::from_str(&only_raw).expect("json");
+        let only_rules = only_json["routing"]["rules"].as_array().unwrap();
+        let proc_rule_only = only_rules.iter().find(|r| r.get("process").is_some()).unwrap();
+        assert_eq!(proc_rule_only["outboundTag"], "proxy");
+        assert_eq!(only_rules.last().unwrap()["outboundTag"], "direct");
     }
 }

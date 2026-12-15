@@ -33,7 +33,7 @@ use crate::smart_engine::{
     refresh_subscription_silently, reverify_candidates_for_failover, select_best_server,
     set_connect_stage,
 };
-use crate::storage::{mutate_state, with_state, TunnelMode};
+use crate::storage::{mutate_state, with_state, SplitTunnelMode, TunnelMode};
 use crate::telemetry::{current_effective_count, current_online_updated_at_ms, refresh_stats, send_leave, set_self_connected};
 use crate::tun_win::{
     is_process_elevated, is_tun_service_installed, remote_connect_tun, remote_disconnect_tun,
@@ -81,6 +81,8 @@ pub struct UiSettingsSnapshot {
     pub gaming_mode: bool,
     pub direct_apps_enabled: bool,
     pub direct_apps: Vec<String>,
+    pub split_tunnel_mode: SplitTunnelMode,
+    pub security_notice_shown: bool,
     pub close_to_tray: bool,
     pub tun_service_installed: bool,
     pub repo_url: String,
@@ -163,6 +165,8 @@ impl HotaruEngine {
             gaming_mode,
             direct_apps_enabled,
             direct_apps,
+            split_tunnel_mode,
+            security_notice_shown,
             close_to_tray,
         ) = with_state(|s| {
             (
@@ -173,6 +177,8 @@ impl HotaruEngine {
                 s.gaming_mode,
                 s.direct_apps_enabled,
                 s.direct_apps.clone(),
+                s.effective_split_tunnel_mode(),
+                s.security_notice_shown,
                 s.close_to_tray,
             )
         });
@@ -184,6 +190,8 @@ impl HotaruEngine {
             gaming_mode,
             direct_apps_enabled,
             direct_apps,
+            split_tunnel_mode,
+            security_notice_shown,
             close_to_tray,
             tun_service_installed: is_tun_service_installed(),
             repo_url: hotaru_guard::get_app_repo_url(),
@@ -218,6 +226,10 @@ impl HotaruEngine {
         mutate_state(|s| s.first_connect_guide_shown = true);
     }
 
+    pub fn mark_security_notice_shown(&self) {
+        mutate_state(|s| s.security_notice_shown = true);
+    }
+
     pub fn set_tunnel_mode(&self, mode: TunnelMode) -> Result<(), String> {
         if self.is_running.load(Ordering::Relaxed) || self.is_optimizing.load(Ordering::Relaxed) {
             return Err("Disconnect before switching tunnel mode".to_string());
@@ -231,14 +243,33 @@ impl HotaruEngine {
         enabled: bool,
         apps: Vec<String>,
     ) -> Result<UiSettingsSnapshot, String> {
+        let mode = if enabled {
+            SplitTunnelMode::AllExceptSelected
+        } else {
+            SplitTunnelMode::Off
+        };
+        self.set_split_tunnel(mode, apps).await
+    }
+
+    pub async fn set_split_tunnel(
+        &self,
+        mode: SplitTunnelMode,
+        apps: Vec<String>,
+    ) -> Result<UiSettingsSnapshot, String> {
         let sanitized = sanitize_direct_app_list(&apps);
-        let eff_enabled = enabled && !sanitized.is_empty();
+        let eff_mode = if sanitized.is_empty() {
+            SplitTunnelMode::Off
+        } else {
+            mode
+        };
+        let eff_enabled = eff_mode != SplitTunnelMode::Off;
         mutate_state(|s| {
+            s.split_tunnel_mode = Some(eff_mode);
             s.direct_apps_enabled = eff_enabled;
             s.direct_apps = sanitized.clone();
         });
         if self.using_remote_tun.load(Ordering::SeqCst) {
-            let _ = remote_update_tun_options(eff_enabled, sanitized).await;
+            let _ = remote_update_tun_options(eff_enabled, sanitized, eff_mode).await;
         } else if self.is_running.load(Ordering::SeqCst) {
             let _ = self.reload_active_runtime_config();
         }
@@ -246,10 +277,31 @@ impl HotaruEngine {
     }
 
     pub async fn apply_tun_options(&self, direct_apps_enabled: bool, direct_apps: Vec<String>) {
+        let mode = if direct_apps_enabled {
+            SplitTunnelMode::AllExceptSelected
+        } else {
+            SplitTunnelMode::Off
+        };
+        self.apply_tun_options_with_mode(mode, direct_apps).await;
+    }
+
+    pub async fn apply_tun_options_with_mode(
+        &self,
+        split_tunnel_mode: SplitTunnelMode,
+        direct_apps: Vec<String>,
+    ) {
         let sanitized = sanitize_direct_app_list(&direct_apps);
-        let eff_enabled = direct_apps_enabled && !sanitized.is_empty();
+        let eff_mode = if sanitized.is_empty() {
+            SplitTunnelMode::Off
+        } else {
+            split_tunnel_mode
+        };
+        let eff_enabled = eff_mode != SplitTunnelMode::Off;
         let changed = mutate_state(|s| {
-            let diff = s.direct_apps_enabled != eff_enabled || s.direct_apps != sanitized;
+            let diff = s.effective_split_tunnel_mode() != eff_mode
+                || s.direct_apps_enabled != eff_enabled
+                || s.direct_apps != sanitized;
+            s.split_tunnel_mode = Some(eff_mode);
             s.direct_apps_enabled = eff_enabled;
             s.direct_apps = sanitized;
             diff
@@ -438,9 +490,14 @@ impl HotaruEngine {
             return Err("Connect first before switching route".to_string());
         }
         if self.using_remote_tun.load(Ordering::SeqCst) {
-            let (direct_apps_enabled, direct_apps) =
-                with_state(|s| (s.direct_apps_enabled, s.direct_apps.clone()));
-            return remote_switch_tun(direct_apps_enabled, direct_apps).await;
+            let (direct_apps_enabled, direct_apps, split_mode) = with_state(|s| {
+                (
+                    s.direct_apps_enabled,
+                    s.direct_apps.clone(),
+                    s.effective_split_tunnel_mode(),
+                )
+            });
+            return remote_switch_tun(direct_apps_enabled, direct_apps, split_mode).await;
         }
         self.switch_route_local().await
     }
@@ -611,13 +668,19 @@ impl HotaruEngine {
             let _guard = OptimizingResetGuard(self.is_optimizing.clone());
             let _stage_guard = ConnectStageResetGuard;
             set_connect_stage("updating_nodes");
-            let (direct_apps_enabled, direct_apps) =
-                with_state(|s| (s.direct_apps_enabled, s.direct_apps.clone()));
+            let (direct_apps_enabled, direct_apps, split_mode) = with_state(|s| {
+                (
+                    s.direct_apps_enabled,
+                    s.direct_apps.clone(),
+                    s.effective_split_tunnel_mode(),
+                )
+            });
             self.remote_tun_inflight.store(true, Ordering::SeqCst);
             let res = remote_connect_tun(
                 force_rescan,
                 direct_apps_enabled,
                 direct_apps,
+                split_mode,
                 &self.cancel_flag,
             )
             .await;

@@ -31,3 +31,7 @@ Outputs staged in `windows/bin/`:
 - `WebView2Loader.dll`
 - `wintun.dll`
 - `assets/geoip.dat`, `assets/geosite.dat`
+
+## Unsigned Windows Builds & SmartScreen
+
+HotaruNet is an open-source, community-maintained project without a commercial EV code-signing certificate. Windows Defender SmartScreen may display *"Windows protected your PC / Unknown publisher"* on first launch. Users can verify binary integrity via the SHA-256 checksums published on GitHub Releases and click **More info** → **Run anyway**.

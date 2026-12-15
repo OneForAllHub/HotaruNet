@@ -2848,10 +2848,10 @@ private fun HotaruQuickControlsRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
-                Text(text = "📱", style = MaterialTheme.typography.labelMedium)
+                Text(text = "🔀", style = MaterialTheme.typography.labelMedium)
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
-                    text = (if (isPersian) "اپ‌های مستقیم" else "Direct Apps") + countTxt,
+                    text = (if (isPersian) "تونل انتخابی" else "Split Tunnel") + countTxt,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelMedium.copy(
@@ -2987,6 +2987,12 @@ private fun HotaruGamingBetaDialog(
     }
 }
 
+private enum class SplitTunnelUiMode {
+    Off,
+    OnlySelected,
+    AllExceptSelected,
+}
+
 private data class SimpleBypassAppItem(
     val appName: String,
     val packageName: String,
@@ -3000,8 +3006,16 @@ private fun HotaruPerAppBypassDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
-    var masterEnabled by remember {
-        mutableStateOf(MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, false))
+    var splitMode by remember {
+        val enabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, false)
+        val bypass = MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS, true)
+        mutableStateOf(
+            when {
+                !enabled -> SplitTunnelUiMode.Off
+                bypass -> SplitTunnelUiMode.AllExceptSelected
+                else -> SplitTunnelUiMode.OnlySelected
+            }
+        )
     }
     var selectedPkgs by remember {
         mutableStateOf(
@@ -3068,51 +3082,119 @@ private fun HotaruPerAppBypassDialog(
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = if (isPersian) "تونل‌سازی انتخابی (Split Tunneling)" else "Split tunneling",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                        ),
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = if (isPersian) {
+                            "قوانین برای برنامه‌های مشخص. مسیر و DNS هر برنامه همیشه از یک مسیر می‌روند تا آدرس لو نرود."
+                        } else {
+                            "Rules for specific apps. An app's route and DNS queries always take the same path, so the address never leaks outside the tunnel."
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(color = MutedText),
+                    )
+                }
+
+                // 3-Way Segmented Mode Selector: Off | Only selected | All except selected
+                Surface(
+                    shape = RoundedCornerShape(13.dp),
+                    color = VoidGalaxyBg,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val modes = listOf(
+                            Triple(SplitTunnelUiMode.Off, if (isPersian) "خاموش" else "Off", 0.72f),
+                            Triple(SplitTunnelUiMode.OnlySelected, if (isPersian) "فقط انتخابی‌ها" else "Only selected", 1.0f),
+                            Triple(SplitTunnelUiMode.AllExceptSelected, if (isPersian) "همه به‌جز انتخابی‌ها" else "All except selected", 1.28f),
+                        )
+                        modes.forEach { (mode, label, weightVal) ->
+                            val selected = splitMode == mode
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (selected) Color(0xFF5B6CF9) else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(weightVal)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable { splitMode = mode },
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = if (selected) Color.White else MutedText,
+                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                            fontSize = 10.sp,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = when (splitMode) {
+                        SplitTunnelUiMode.Off -> if (isPersian) {
+                            "تونل‌سازی انتخابی خاموش است. همه برنامه‌ها از تونل VPN عبور می‌کنند."
+                        } else {
+                            "Split tunneling is off. All apps go through the VPN tunnel."
+                        }
+                        SplitTunnelUiMode.OnlySelected -> if (isPersian) {
+                            "فقط برنامه‌های انتخاب‌شده از VPN عبور می‌کنند و بقیه مستقیم وصل می‌شوند."
+                        } else {
+                            "Only selected apps go through the VPN tunnel. All other traffic goes directly."
+                        }
+                        SplitTunnelUiMode.AllExceptSelected -> if (isPersian) {
+                            "برنامه‌های انتخاب‌شده مستقیم و بدون VPN وصل می‌شوند و بقیه از تانل عبور می‌کنند."
+                        } else {
+                            "Selected apps bypass VPN and go directly. All other traffic goes through the tunnel."
+                        }
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = NeonCyan.copy(alpha = 0.85f),
+                        fontSize = 10.5.sp,
+                    ),
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isPersian) "استثنای برنامه‌ها (بدون فیلترشکن)" else "Per-App VPN Bypass",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                color = Color.White,
-                                fontWeight = FontWeight.ExtraBold,
-                            ),
-                        )
-                        Text(
-                            text = if (isPersian) {
-                                "اپ‌های انتخابی مستقیم و بدون عبور از تانل وصل می‌شوند"
-                            } else {
-                                "Selected apps connect directly outside the VPN tunnel"
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(color = MutedText),
-                        )
-                    }
-                    Switch(
-                        checked = masterEnabled,
-                        onCheckedChange = { masterEnabled = it },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = VoidGalaxyBg,
-                            checkedTrackColor = HotaruMint,
+                    val countStr = if (isPersian) toPersianDigits(selectedPkgs.size.toString()) else selectedPkgs.size.toString()
+                    Text(
+                        text = if (isPersian) "برنامه‌ها ($countStr)" else "APPS ($countStr)",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = MutedText,
+                            fontWeight = FontWeight.ExtraBold,
                         ),
                     )
-                }
-
-                if (selectedPkgs.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
+                    if (selectedPkgs.isNotEmpty()) {
                         OutlinedButton(
                             onClick = { selectedPkgs = emptySet() },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, MutedText.copy(alpha = 0.4f)),
                         ) {
                             Text(
-                                text = if (isPersian) "پاکسازی انتخاب‌ها" else "Clear Selection",
+                                text = if (isPersian) "پاکسازی" else "Clear",
                                 style = MaterialTheme.typography.labelSmall.copy(color = MutedText),
                             )
                         }
@@ -3174,7 +3256,9 @@ private fun HotaruPerAppBypassDialog(
                                         selectedPkgs = if (checked) {
                                             selectedPkgs - item.packageName
                                         } else {
-                                            masterEnabled = true
+                                            if (splitMode == SplitTunnelUiMode.Off) {
+                                                splitMode = SplitTunnelUiMode.AllExceptSelected
+                                            }
                                             selectedPkgs + item.packageName
                                         }
                                     },
@@ -3235,8 +3319,9 @@ private fun HotaruPerAppBypassDialog(
                     }
                     Button(
                         onClick = {
-                            val active = masterEnabled && selectedPkgs.isNotEmpty()
-                            MmkvManager.encodeSettings(AppConfig.PREF_BYPASS_APPS, true)
+                            val active = splitMode != SplitTunnelUiMode.Off && selectedPkgs.isNotEmpty()
+                            val bypass = splitMode != SplitTunnelUiMode.OnlySelected
+                            MmkvManager.encodeSettings(AppConfig.PREF_BYPASS_APPS, bypass)
                             MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, active)
                             MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, selectedPkgs.toMutableSet())
                             if (isVpnRunning) {
@@ -3252,7 +3337,7 @@ private fun HotaruPerAppBypassDialog(
                         ),
                     ) {
                         Text(
-                            text = if (isPersian) "ذخیره تغییرات" else "Save Bypass",
+                            text = if (isPersian) "ذخیره قوانین" else "Save Rules",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black),
                         )
                     }

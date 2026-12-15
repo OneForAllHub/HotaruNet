@@ -6,7 +6,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use hotaru_core::ipc::{
     build_restricted_pipe_server, IpcRequest, IpcResponse, SERVICE_PIPE_NAME,
 };
-use hotaru_core::storage::TunnelMode;
+use hotaru_core::storage::{SplitTunnelMode, TunnelMode};
 use hotaru_core::tun_win::WINDOWS_SERVICE_NAME;
 use hotaru_core::HotaruEngine;
 
@@ -465,6 +465,7 @@ async fn run_ipc_server(
                             gaming_mode,
                             direct_apps_enabled,
                             direct_apps,
+                            split_tunnel_mode,
                             client_id,
                             telemetry_seq,
                         } => {
@@ -477,11 +478,25 @@ async fn run_ipc_server(
                                 if let Some(gm) = gaming_mode {
                                     let _ = engine_c.set_gaming_mode(gm);
                                 }
-                                if direct_apps_enabled.is_some() || direct_apps.is_some() {
+                                if split_tunnel_mode.is_some()
+                                    || direct_apps_enabled.is_some()
+                                    || direct_apps.is_some()
+                                {
                                     let cur = engine_c.settings();
+                                    let eff_mode = split_tunnel_mode.unwrap_or_else(|| {
+                                        if let Some(en) = direct_apps_enabled {
+                                            if en {
+                                                SplitTunnelMode::AllExceptSelected
+                                            } else {
+                                                SplitTunnelMode::Off
+                                            }
+                                        } else {
+                                            cur.split_tunnel_mode
+                                        }
+                                    });
                                     engine_c
-                                        .apply_tun_options(
-                                            direct_apps_enabled.unwrap_or(cur.direct_apps_enabled),
+                                        .apply_tun_options_with_mode(
+                                            eff_mode,
                                             direct_apps.unwrap_or(cur.direct_apps),
                                         )
                                         .await;
@@ -497,17 +512,32 @@ async fn run_ipc_server(
                             token,
                             direct_apps_enabled,
                             direct_apps,
+                            split_tunnel_mode,
                         } => {
                             if !verify_token(&token_c, &token, persistent_service) {
                                 IpcResponse::Err {
                                     message: "Unauthorized".to_string(),
                                 }
                             } else {
-                                if direct_apps_enabled.is_some() || direct_apps.is_some() {
+                                if split_tunnel_mode.is_some()
+                                    || direct_apps_enabled.is_some()
+                                    || direct_apps.is_some()
+                                {
                                     let cur = engine_c.settings();
+                                    let eff_mode = split_tunnel_mode.unwrap_or_else(|| {
+                                        if let Some(en) = direct_apps_enabled {
+                                            if en {
+                                                SplitTunnelMode::AllExceptSelected
+                                            } else {
+                                                SplitTunnelMode::Off
+                                            }
+                                        } else {
+                                            cur.split_tunnel_mode
+                                        }
+                                    });
                                     engine_c
-                                        .apply_tun_options(
-                                            direct_apps_enabled.unwrap_or(cur.direct_apps_enabled),
+                                        .apply_tun_options_with_mode(
+                                            eff_mode,
                                             direct_apps.unwrap_or(cur.direct_apps),
                                         )
                                         .await;
@@ -522,14 +552,20 @@ async fn run_ipc_server(
                             token,
                             direct_apps_enabled,
                             direct_apps,
+                            split_tunnel_mode,
                         } => {
                             if !verify_token(&token_c, &token, persistent_service) {
                                 IpcResponse::Err {
                                     message: "Unauthorized".to_string(),
                                 }
                             } else {
+                                let eff_mode = split_tunnel_mode.unwrap_or(if direct_apps_enabled {
+                                    SplitTunnelMode::AllExceptSelected
+                                } else {
+                                    SplitTunnelMode::Off
+                                });
                                 engine_c
-                                    .apply_tun_options(direct_apps_enabled, direct_apps)
+                                    .apply_tun_options_with_mode(eff_mode, direct_apps)
                                     .await;
                                 IpcResponse::Ok {
                                     snapshot: engine_c.snapshot().await,

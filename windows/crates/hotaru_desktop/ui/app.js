@@ -179,18 +179,33 @@
         "⏱ Heads up: Because each low-latency candidate is tested for 10 seconds to ensure peak stability, connecting may take longer (~30–40 seconds). This feature is currently in Beta.",
       gamingEnableBtn: "Enable Gaming Mode",
       gamingEnableNextBtn: "Enable (Next Connect)",
-      directAppsBtn: "Direct Apps",
-      directAppsModalTitle: "Direct Apps (Bypass VPN)",
-      directAppsModalSub: "Selected Windows apps connect directly outside the VPN tunnel.",
-      browseExe: "📂 Browse .exe...",
+      directAppsBtn: "Split tunneling",
+      directAppsModalTitle: "Split tunneling",
+      directAppsModalSub:
+        "Rules for specific apps. An app's route and DNS queries always take the same path, so the address never leaks outside the tunnel.",
+      splitOff: "Off",
+      splitOnly: "Only selected",
+      splitExcept: "All except selected",
+      splitDescOff: "Split tunneling is off. All apps go through the VPN tunnel.",
+      splitDescOnly: "Only selected apps go through the VPN tunnel. All other traffic goes directly.",
+      splitDescExcept: "Selected apps bypass VPN and go directly. All other traffic goes through the tunnel.",
+      appsCountPrefix: "APPS",
+      browseExe: "📂 Browse...",
       clearApps: "Clear",
-      searchPlaceholder: "Search apps or enter App.exe...",
+      searchPlaceholder: "Search apps or enter app name...",
       cancel: "Cancel",
-      saveApps: "Save Direct Apps",
-      loadingApps: "Scanning installed & running apps...",
-      noAppsFound: "No matching apps found. Type an .exe name above and click +.",
-      masterOn: "ON",
-      masterOff: "OFF",
+      saveApps: "Save Rules",
+      loadingApps: "Scanning installed apps...",
+      noAppsFound: "No matching apps found. Type an app name above and click +.",
+      aboutSecurityBtn: "🛡️ Why Windows SmartScreen Warns?",
+      secNoticeBadge: "🛡️ OPEN-SOURCE VERIFIED",
+      secNoticeTitle: "Why Windows May Show \"Unknown Publisher\"",
+      secNoticeBody:
+        "HotaruNet is 100% free, open-source anti-censorship software. Because we do not purchase expensive commercial EV code-signing certificates, Windows Defender SmartScreen may show an \"Unknown publisher\" prompt on first launch.\n\nThis does NOT mean the app is unsafe. Every release is compiled transparently on GitHub Actions from public source code.",
+      secNoticeVerifyBox:
+        "✓ 100% Open-Source: github.com/OneForAllHub/HotaruNet\n✓ Verify SHA-256 checksum on GitHub Releases\n✓ If SmartScreen appears: Click \"More info\" → \"Run anyway\"",
+      secNoticeGithubBtn: "🔍 View Source & SHA-256 on GitHub",
+      secNoticeCloseBtn: "Got It, Continue",
     },
     fa: {
       brandSub: "اتصال هوشمند خودکار",
@@ -255,18 +270,33 @@
         "⏱ توجه: به دلیل تست پایداری ۱۰ ثانیه‌ای روی هر سرور و انتخاب بهترین پینگ و استیبلی، زمان اتصال بیشتر از حالت عادی طول می‌کشد (حدود ۳۰ تا ۴۰ ثانیه). همچنین این قابلیت فعلاً در نسخه بتا (آزمایشی) قرار دارد.",
       gamingEnableBtn: "فعال‌سازی حالت گیمینگ",
       gamingEnableNextBtn: "فعال‌سازی (اتصال بعدی)",
-      directAppsBtn: "اپ‌های مستقیم",
-      directAppsModalTitle: "برنامه‌های مستقیم (بدون فیلترشکن)",
-      directAppsModalSub: "برنامه‌های انتخاب‌شده مستقیم و بدون عبور از تانل VPN وصل می‌شوند.",
-      browseExe: "📂 انتخاب فایل .exe...",
+      directAppsBtn: "تونل انتخابی",
+      directAppsModalTitle: "تونل‌سازی انتخابی (Split Tunneling)",
+      directAppsModalSub:
+        "قوانین برای برنامه‌های مشخص. مسیر و درخواست‌های DNS هر برنامه همیشه از یک مسیر می‌روند تا آی‌پی لو نرود.",
+      splitOff: "خاموش",
+      splitOnly: "فقط انتخابی‌ها",
+      splitExcept: "همه به‌جز انتخابی‌ها",
+      splitDescOff: "تونل‌سازی انتخابی خاموش است. ترافیک تمام برنامه‌ها از تونل VPN عبور می‌کند.",
+      splitDescOnly: "فقط برنامه‌های انتخاب‌شده از VPN عبور می‌کنند و بقیه مستقیم وصل می‌شوند.",
+      splitDescExcept: "برنامه‌های انتخاب‌شده مستقیم و بدون VPN وصل می‌شوند و بقیه از تونل عبور می‌کنند.",
+      appsCountPrefix: "برنامه‌ها",
+      browseExe: "📂 انتخاب فایل...",
       clearApps: "پاکسازی",
-      searchPlaceholder: "جستجوی برنامه یا وارد کردن مثلاً Rubika.exe...",
+      searchPlaceholder: "جستجوی برنامه یا وارد کردن نام برنامه...",
       cancel: "انصراف",
-      saveApps: "ذخیره تغییرات",
-      loadingApps: "در حال اسکن برنامه‌های ویندوز...",
-      noAppsFound: "برنامه‌ای یافت نشد. نام فایل .exe را بالا نوشته و دکمه + را بزنید.",
-      masterOn: "فعال",
-      masterOff: "غیرفعال",
+      saveApps: "ذخیره قوانین",
+      loadingApps: "در حال اسکن برنامه‌های نصب‌شده...",
+      noAppsFound: "برنامه‌ای یافت نشد. نام برنامه را بالا نوشته و دکمه + را بزنید.",
+      aboutSecurityBtn: "🛡️ چرا ویندوز هشدار امنیتی می‌دهد؟",
+      secNoticeBadge: "🛡️ متن‌باز و تاییدشده",
+      secNoticeTitle: "چرا ویندوز ممکن است هشدار «ناشر ناشناس» بدهد؟",
+      secNoticeBody:
+        "HotaruNet یک پروژهٔ کاملاً رایگان و متن‌باز برای دسترسی آزاد به اینترنت است. چون گواهی تجاری گران‌قیمت امضای کد مایکروسافت (EV Code Signing) خریداری نشده، ممکن است ویندوز در اولین اجرا پیام SmartScreen یا «Unknown publisher» نمایش دهد.\n\nاین هشدار به معنی ناامن بودن برنامه نیست! تمام نسخه‌ها مستقیماً از کد منبع عمومی در GitHub Actions ساخته می‌شوند.",
+      secNoticeVerifyBox:
+        "✓ کد کاملاً باز در GitHub: OneForAllHub/HotaruNet\n✓ امکان بررسی هش SHA-256 در صفحه Releases\n✓ در پنجره هشدار ویندوز: More info ← Run anyway را بزنید",
+      secNoticeGithubBtn: "🔍 مشاهده کد منبع و SHA-256 در گیت‌هاب",
+      secNoticeCloseBtn: "متوجه شدم، ادامه",
     },
   };
 
@@ -277,6 +307,9 @@
     tunnel_mode: "system_proxy",
     direct_apps_enabled: false,
     direct_apps: [],
+    split_tunnel_mode: "off",
+    security_notice_shown: false,
+    platform: "windows",
     close_to_tray: true,
     tun_service_installed: false,
     autostart: false,
@@ -305,7 +338,7 @@
     error_message: null,
   };
   let discoveredApps = [];
-  let draftDirectEnabled = false;
+  let draftSplitMode = "off";
   let draftSelectedApps = new Set();
   let loadingDirectApps = false;
   let switchRouteBusy = false;
@@ -579,8 +612,9 @@
     el("gamingCancelBtn").textContent = t.cancel;
     el("gamingConfirmBtn").textContent = isRunning ? t.gamingEnableNextBtn : t.gamingEnableBtn;
 
+    const splitMode = settings.split_tunnel_mode || (settings.direct_apps_enabled ? "all_except_selected" : "off");
     const activeAppsCount =
-      settings.direct_apps_enabled && Array.isArray(settings.direct_apps)
+      splitMode !== "off" && Array.isArray(settings.direct_apps)
         ? settings.direct_apps.length
         : 0;
     const directPill = el("btnDirectApps");
@@ -593,11 +627,22 @@
 
     el("directModalTitle").textContent = t.directAppsModalTitle;
     el("directModalSub").textContent = t.directAppsModalSub;
+    el("splitModeOff").textContent = t.splitOff;
+    el("splitModeOnly").textContent = t.splitOnly;
+    el("splitModeExcept").textContent = t.splitExcept;
     el("btnBrowseExe").textContent = t.browseExe;
     el("btnClearDirectApps").textContent = t.clearApps;
     el("directSearchInput").placeholder = t.searchPlaceholder;
     el("directCancelBtn").textContent = t.cancel;
     el("directSaveBtn").textContent = t.saveApps;
+
+    el("aboutSecurityBtn").textContent = t.aboutSecurityBtn;
+    el("secNoticeBadge").textContent = t.secNoticeBadge;
+    el("secNoticeTitle").textContent = t.secNoticeTitle;
+    el("secNoticeBody").textContent = t.secNoticeBody;
+    el("secNoticeVerifyBox").textContent = t.secNoticeVerifyBox;
+    el("secNoticeGithubBtn").textContent = t.secNoticeGithubBtn;
+    el("secNoticeCloseBtn").textContent = t.secNoticeCloseBtn;
 
     const smartCard = el("smartCard");
     smartCard.classList.toggle("connected", isRunning);
@@ -721,6 +766,8 @@
       el("chooseEn").classList.toggle("selected", modalPromptLang === "en");
       el("chooseFa").classList.toggle("selected", modalPromptLang === "fa");
       el("langModal").classList.remove("hidden");
+    } else if (!settings.security_notice_shown && settings.platform === "windows") {
+      el("securityNoticeModal").classList.remove("hidden");
     }
     if (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
       window.__TAURI__.event.listen("open-direct-apps", () => {
@@ -840,6 +887,9 @@
     settings = await invoke("set_language", { lang: modalPromptLang });
     el("langModal").classList.add("hidden");
     render();
+    if (!settings.security_notice_shown && settings.platform === "windows") {
+      el("securityNoticeModal").classList.remove("hidden");
+    }
   });
 
   async function selectMode(targetMode) {
@@ -877,7 +927,9 @@
   function appExeLower(val) {
     const clean = normalizeAppKey(val);
     const fname = clean.split("/").pop() || clean;
-    return fname.toLowerCase().endsWith(".exe") ? fname.toLowerCase() : `${fname.toLowerCase()}.exe`;
+    const lower = fname.toLowerCase();
+    if (settings.platform === "linux") return lower;
+    return lower.endsWith(".exe") ? lower : `${lower}.exe`;
   }
 
   function hasSelectedExe(exeOrPath) {
@@ -900,11 +952,20 @@
   function renderDirectAppsModal() {
     const isFa = settings.language === "fa";
     const t = STRINGS[isFa ? "fa" : "en"];
-    const sw = el("directMasterSwitch");
-    sw.classList.toggle("on", draftDirectEnabled);
-    sw.textContent = draftDirectEnabled ? t.masterOn : t.masterOff;
+    el("splitModeOff").classList.toggle("active", draftSplitMode === "off");
+    el("splitModeOnly").classList.toggle("active", draftSplitMode === "only_selected");
+    el("splitModeExcept").classList.toggle("active", draftSplitMode === "all_except_selected");
 
-    el("btnClearDirectApps").classList.toggle("hidden", draftSelectedApps.size === 0);
+    el("splitModeDesc").textContent =
+      draftSplitMode === "only_selected"
+        ? t.splitDescOnly
+        : draftSplitMode === "all_except_selected"
+        ? t.splitDescExcept
+        : t.splitDescOff;
+
+    const selCount = draftSelectedApps.size;
+    el("splitAppsCountLabel").textContent = `${t.appsCountPrefix} (${isFa ? toPersianDigits(selCount) : selCount})`;
+    el("btnClearDirectApps").classList.toggle("hidden", selCount === 0);
 
     const listEl = el("directAppsList");
     listEl.innerHTML = "";
@@ -926,9 +987,10 @@
       const k = appExeLower(sel);
       if (!mergedMap.has(k)) {
         const fname = normalizeAppKey(sel).split("/").pop() || sel;
+        const isWin = settings.platform !== "linux";
         mergedMap.set(k, {
           display_name: fname.replace(/\.exe$/i, ""),
-          exe_name: fname.toLowerCase().endsWith(".exe") ? fname : `${fname}.exe`,
+          exe_name: isWin && !fname.toLowerCase().endsWith(".exe") ? `${fname}.exe` : fname,
           path: sel,
           is_domestic: false,
         });
@@ -993,7 +1055,9 @@
           removeSelectedExe(item.exe_name);
         } else {
           draftSelectedApps.add(item.path || item.exe_name);
-          draftDirectEnabled = true;
+          if (draftSplitMode === "off") {
+            draftSplitMode = "all_except_selected";
+          }
         }
         renderDirectAppsModal();
       });
@@ -1002,7 +1066,7 @@
   }
 
   async function openDirectAppsModal() {
-    draftDirectEnabled = Boolean(settings.direct_apps_enabled);
+    draftSplitMode = settings.split_tunnel_mode || (settings.direct_apps_enabled ? "all_except_selected" : "off");
     draftSelectedApps = new Set(Array.isArray(settings.direct_apps) ? settings.direct_apps : []);
     el("directSearchInput").value = "";
     el("directAppsModal").classList.remove("hidden");
@@ -1016,8 +1080,16 @@
   }
 
   el("btnDirectApps").addEventListener("click", openDirectAppsModal);
-  el("directMasterSwitch").addEventListener("click", () => {
-    draftDirectEnabled = !draftDirectEnabled;
+  el("splitModeOff").addEventListener("click", () => {
+    draftSplitMode = "off";
+    renderDirectAppsModal();
+  });
+  el("splitModeOnly").addEventListener("click", () => {
+    draftSplitMode = "only_selected";
+    renderDirectAppsModal();
+  });
+  el("splitModeExcept").addEventListener("click", () => {
+    draftSplitMode = "all_except_selected";
     renderDirectAppsModal();
   });
   el("directSearchInput").addEventListener("input", renderDirectAppsModal);
@@ -1025,12 +1097,14 @@
   function addTypedCustomExe() {
     let raw = (el("directSearchInput").value || "").trim().replace(/^["']|["']$/g, "");
     if (!raw) return;
-    if (!raw.toLowerCase().endsWith(".exe")) raw = `${raw}.exe`;
+    if (settings.platform !== "linux" && !raw.toLowerCase().endsWith(".exe")) raw = `${raw}.exe`;
     const lower = raw.toLowerCase();
-    if (lower.includes("hotarunet") || lower.includes("hotaru_service")) return;
+    if (lower.includes("hotarunet") || lower.includes("hotaru_service") || lower.includes("hotaru_desktop")) return;
     if (!hasSelectedExe(raw)) {
       draftSelectedApps.add(raw);
-      draftDirectEnabled = true;
+      if (draftSplitMode === "off") {
+        draftSplitMode = "all_except_selected";
+      }
     }
     el("directSearchInput").value = "";
     renderDirectAppsModal();
@@ -1053,7 +1127,9 @@
         }
         removeSelectedExe(picked.exe_name);
         draftSelectedApps.add(picked.path || picked.exe_name);
-        draftDirectEnabled = true;
+        if (draftSplitMode === "off") {
+          draftSplitMode = "all_except_selected";
+        }
         renderDirectAppsModal();
       }
     } catch (_) {}
@@ -1093,12 +1169,28 @@
 
   el("directSaveBtn").addEventListener("click", async () => {
     const list = Array.from(draftSelectedApps);
-    const active = draftDirectEnabled && list.length > 0;
+    const effMode = list.length === 0 ? "off" : draftSplitMode;
     try {
-      settings = await invoke("set_direct_apps", { enabled: active, apps: list });
+      settings = await invoke("set_split_tunnel", { mode: effMode, apps: list });
     } catch (_) {}
     el("directAppsModal").classList.add("hidden");
     render();
+  });
+
+  el("aboutSecurityBtn").addEventListener("click", () => {
+    el("aboutModal").classList.add("hidden");
+    el("securityNoticeModal").classList.remove("hidden");
+  });
+  el("secNoticeLangToggle").addEventListener("click", switchLanguage);
+  el("secNoticeGithubBtn").addEventListener("click", () => {
+    invoke("open_external_url", { url: settings.repo_url + "/releases/latest" });
+  });
+  el("secNoticeCloseBtn").addEventListener("click", async () => {
+    el("securityNoticeModal").classList.add("hidden");
+    settings.security_notice_shown = true;
+    try {
+      await invoke("mark_security_notice_shown");
+    } catch (_) {}
   });
 
   const openRepo = () => invoke("open_external_url", { url: settings.repo_url });

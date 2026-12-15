@@ -25,6 +25,20 @@ impl Default for TunnelMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SplitTunnelMode {
+    Off,
+    OnlySelected,
+    AllExceptSelected,
+}
+
+impl Default for SplitTunnelMode {
+    fn default() -> Self {
+        Self::Off
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TunnelEvidence {
     pub fingerprint: String,
@@ -81,6 +95,10 @@ pub struct HotaruPersistedState {
     #[serde(default)]
     pub direct_apps: Vec<String>,
     #[serde(default)]
+    pub split_tunnel_mode: Option<SplitTunnelMode>,
+    #[serde(default)]
+    pub security_notice_shown: bool,
+    #[serde(default)]
     pub gaming_mode: bool,
     #[serde(default)]
     pub last_winner_guid: String,
@@ -123,6 +141,21 @@ pub struct HotaruPersistedState {
     pub proxy_backup: ProxyBackup,
 }
 
+impl HotaruPersistedState {
+    pub fn effective_split_tunnel_mode(&self) -> SplitTunnelMode {
+        match self.split_tunnel_mode {
+            Some(m) => m,
+            None => {
+                if self.direct_apps_enabled && !self.direct_apps.is_empty() {
+                    SplitTunnelMode::AllExceptSelected
+                } else {
+                    SplitTunnelMode::Off
+                }
+            }
+        }
+    }
+}
+
 impl Default for HotaruPersistedState {
     fn default() -> Self {
         Self {
@@ -132,6 +165,8 @@ impl Default for HotaruPersistedState {
             tunnel_mode: TunnelMode::SystemProxy,
             direct_apps_enabled: false,
             direct_apps: Vec::new(),
+            split_tunnel_mode: Some(SplitTunnelMode::Off),
+            security_notice_shown: false,
             gaming_mode: false,
             last_winner_guid: String::new(),
             close_to_tray: true,

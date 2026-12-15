@@ -8,7 +8,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{Emitter, Manager, State, WindowEvent};
 
 use hotaru_core::ipc::IpcStatusSnapshot;
-use hotaru_core::storage::TunnelMode;
+use hotaru_core::storage::{SplitTunnelMode, TunnelMode};
 use hotaru_core::updater::{check_for_update_silently, UpdateCheckResult};
 use hotaru_core::{HotaruEngine, UiSettingsSnapshot, DEFAULT_SOCKS_PORT};
 
@@ -42,12 +42,18 @@ struct ExtendedSettingsView {
     #[serde(flatten)]
     base: UiSettingsSnapshot,
     autostart: bool,
+    platform: String,
 }
 
 fn build_extended_settings(engine: &HotaruEngine) -> ExtendedSettingsView {
     ExtendedSettingsView {
         base: engine.settings(),
         autostart: is_autostart_enabled(),
+        platform: if cfg!(windows) {
+            "windows".to_string()
+        } else {
+            "linux".to_string()
+        },
     }
 }
 
@@ -86,9 +92,9 @@ fn sync_tray_labels(
             "اتصال هوشمند"
         };
         let d_lbl = if direct_apps_count > 0 {
-            format!("✓ برنامه‌های مستقیم ({direct_apps_count})")
+            format!("✓ تونل انتخابی ({direct_apps_count})")
         } else {
-            "  برنامه‌های مستقیم...".to_string()
+            "  تونل انتخابی...".to_string()
         };
         (
             "نمایش HotaruNet",
@@ -126,9 +132,9 @@ fn sync_tray_labels(
             "Connect"
         };
         let d_lbl = if direct_apps_count > 0 {
-            format!("✓ Direct Apps ({direct_apps_count})")
+            format!("✓ Split Tunnel ({direct_apps_count})")
         } else {
-            "  Direct Apps (Bypass)...".to_string()
+            "  Split Tunneling...".to_string()
         };
         (
             "Show HotaruNet",
@@ -171,7 +177,7 @@ fn sync_tray_labels(
 }
 
 fn active_direct_count(sets: &UiSettingsSnapshot) -> usize {
-    if sets.direct_apps_enabled {
+    if sets.split_tunnel_mode != SplitTunnelMode::Off && !sets.direct_apps.is_empty() {
         sets.direct_apps.len()
     } else {
         0
@@ -358,6 +364,27 @@ async fn set_direct_apps(
 }
 
 #[tauri::command]
+async fn set_split_tunnel(
+    state: State<'_, AppState>,
+    mode: SplitTunnelMode,
+    apps: Vec<String>,
+) -> Result<ExtendedSettingsView, String> {
+    let _ = state.engine.set_split_tunnel(mode, apps).await?;
+    let view = build_extended_settings(&state.engine);
+    let snap = state.engine.snapshot().await;
+    sync_tray_labels(
+        &state.tray,
+        &view.base.language,
+        snap.mode,
+        active_direct_count(&view.base),
+        view.autostart,
+        snap.is_running,
+        snap.is_optimizing,
+    );
+    Ok(view)
+}
+
+#[tauri::command]
 async fn list_windows_apps() -> Vec<WindowsAppEntry> {
     tokio::task::spawn_blocking(discover_windows_apps)
         .await
@@ -395,6 +422,11 @@ async fn set_autostart(
 #[tauri::command]
 fn mark_first_connect_shown(state: State<'_, AppState>) {
     state.engine.mark_first_connect_shown();
+}
+
+#[tauri::command]
+fn mark_security_notice_shown(state: State<'_, AppState>) {
+    state.engine.mark_security_notice_shown();
 }
 
 #[tauri::command]
@@ -969,6 +1001,7 @@ fn collect_running_user_apps(map: &mut HashMap<String, WindowsAppEntry>) {
 #[cfg(not(windows))]
 fn collect_running_user_apps(_map: &mut HashMap<String, WindowsAppEntry>) {}
 
+#[cfg(windows)]
 fn discover_windows_apps() -> Vec<WindowsAppEntry> {
     let mut map: HashMap<String, WindowsAppEntry> = HashMap::new();
     collect_running_user_apps(&mut map);
@@ -993,6 +1026,75 @@ fn discover_windows_apps() -> Vec<WindowsAppEntry> {
         b.is_domestic
             .cmp(&a.is_domestic)
             .then_with(|| a.display_name.to_ascii_lowercase().cmp(&b.display_name.to_ascii_lowercase()))
+    });
+    out
+}
+
+#[cfg(not(windows))]
+fn discover_windows_apps() -> Vec<WindowsAppEntry> {
+    let mut map: HashMap<String, WindowsAppEntry> = HashMap::new();
+    let mut dirs = vec![PathBuf::from("/usr/share/applications")];
+    if let Ok(home) = std::env::var("HOME") {
+        dirs.push(PathBuf::from(home).join(".local/share/applications"));
+    }
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let mut name = String::new();
+            let mut exec = String::new();
+            let mut no_display = false;
+            for line in text.lines() {
+                let l = line.trim();
+                if l.starts_with("NoDisplay=true") {
+                    no_display = true;
+                } else if name.is_empty() && l.starts_with("Name=") {
+                    name = l.trim_start_matches("Name=").trim().to_string();
+                } else if exec.is_empty() && l.starts_with("Exec=") {
+                    exec = l.trim_start_matches("Exec=").trim().to_string();
+                }
+            }
+            if no_display || name.is_empty() || exec.is_empty() {
+                continue;
+            }
+            let first_tok = exec
+                .split_whitespace()
+                .find(|t| !t.contains('=') && *t != "env")
+                .unwrap_or("")
+                .trim_matches('"');
+            if first_tok.is_empty() {
+                continue;
+            }
+            let bin_name = Path::new(first_tok)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(first_tok)
+                .to_string();
+            let lower = bin_name.to_ascii_lowercase();
+            if lower.contains("hotaru") || lower == "sh" || lower == "bash" {
+                continue;
+            }
+            map.entry(lower).or_insert(WindowsAppEntry {
+                display_name: name,
+                exe_name: bin_name,
+                path: first_tok.to_string(),
+                is_domestic: false,
+            });
+        }
+    }
+    let mut out: Vec<WindowsAppEntry> = map.into_values().collect();
+    out.sort_by(|a, b| {
+        a.display_name
+            .to_ascii_lowercase()
+            .cmp(&b.display_name.to_ascii_lowercase())
     });
     out
 }
@@ -1103,7 +1205,26 @@ fn browse_for_exe_dialog() -> Option<WindowsAppEntry> {
 
 #[cfg(not(windows))]
 fn browse_for_exe_dialog() -> Option<WindowsAppEntry> {
-    None
+    let output = std::process::Command::new("zenity")
+        .args(["--file-selection", "--title=Select Application Binary"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if selected.is_empty() {
+        return None;
+    }
+    let path = Path::new(&selected);
+    let fname = path.file_name()?.to_string_lossy().to_string();
+    if fname.to_ascii_lowercase().contains("hotaru") {
+        return None;
+    }
+    Some(WindowsAppEntry {
+        display_name: fname.clone(),
+        exe_name: fname,
+        path: selected,
+        is_domestic: false,
+    })
 }
 
 fn show_main_window(app: &tauri::AppHandle) {
@@ -1139,10 +1260,12 @@ fn main() {
             set_tunnel_mode,
             set_gaming_mode,
             set_direct_apps,
+            set_split_tunnel,
             list_windows_apps,
             pick_windows_exe,
             set_autostart,
             mark_first_connect_shown,
+            mark_security_notice_shown,
             check_update,
             refresh_feed,
             open_external_url,

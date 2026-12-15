@@ -141,8 +141,8 @@
           <span class="beta-chip" id="gamingBetaChip">BETA</span>
         </button>
         <button class="quick-pill direct-apps-pill" id="btnDirectApps" type="button">
-          <span>🖥️</span>
-          <span id="directAppsText">Direct Apps</span>
+          <span>🔀</span>
+          <span id="directAppsText">Split tunneling</span>
         </button>
       </div>
 
@@ -239,6 +239,7 @@
       <p class="modal-body" id="aboutBody"></p>
       <div class="support-box" id="aboutSupportBox"></div>
       <button class="outline-btn update-btn hidden" id="aboutUpdateBtn" type="button"></button>
+      <button class="outline-btn security-info-btn" id="aboutSecurityBtn" type="button"></button>
       <button class="primary-btn amber-btn" id="aboutStarBtn" type="button"></button>
       <button class="outline-btn creator-outline-btn" id="aboutCreatorBtn" type="button"></button>
       <button class="outline-btn tg-btn" id="aboutTgBtn" type="button"></button>
@@ -281,27 +282,48 @@
     </div>
   </div>
 
-  <!-- Direct Apps (Per-Process VPN Bypass) Modal -->
+  <!-- Split Tunneling (Off / Only Selected / All Except Selected) Modal -->
   <div class="modal-backdrop hidden" id="directAppsModal">
     <div class="modal-card modal-cyan direct-apps-modal-card">
       <div class="modal-header-row full-width">
-        <div class="modal-title" id="directModalTitle">Direct Apps (Bypass VPN)</div>
-        <button class="switch-toggle-btn on" id="directMasterSwitch" type="button">ON</button>
+        <div class="modal-title" id="directModalTitle">Split tunneling</div>
       </div>
-      <div class="modal-muted start-align" id="directModalSub">Selected Windows apps connect directly outside the VPN tunnel.</div>
+      <div class="modal-muted start-align" id="directModalSub">Rules for specific apps. An app's route and DNS queries always take the same path, so the address never leaks outside the tunnel.</div>
+      <div class="split-mode-switch" id="splitModeSwitch" role="group">
+        <button class="split-mode-chip active" id="splitModeOff" type="button">Off</button>
+        <button class="split-mode-chip" id="splitModeOnly" type="button">Only selected</button>
+        <button class="split-mode-chip" id="splitModeExcept" type="button">All except selected</button>
+      </div>
+      <div class="split-mode-desc" id="splitModeDesc">Split tunneling is off. All apps go through the VPN tunnel.</div>
       <div class="direct-apps-top-actions">
-        <button class="mini-action-btn browse-btn" id="btnBrowseExe" type="button">📂 Browse .exe...</button>
+        <span class="apps-count-label" id="splitAppsCountLabel">APPS (0)</span>
+        <button class="mini-action-btn browse-btn" id="btnBrowseExe" type="button">📂 Browse...</button>
         <button class="mini-action-btn clear-btn hidden" id="btnClearDirectApps" type="button">Clear</button>
       </div>
       <div class="direct-search-row">
-        <input class="direct-search-input" id="directSearchInput" type="text" placeholder="Search apps or enter App.exe..." autocomplete="off" />
+        <input class="direct-search-input" id="directSearchInput" type="text" placeholder="Search apps or enter binary name..." autocomplete="off" />
         <button class="direct-add-btn" id="btnAddCustomExe" type="button">+</button>
       </div>
       <div class="direct-apps-list" id="directAppsList"></div>
       <div class="modal-footer-actions">
         <button class="text-btn" id="directCancelBtn" type="button" style="flex:0.42">Cancel</button>
-        <button class="primary-btn mint-gradient-btn" id="directSaveBtn" type="button" style="flex:0.58">Save Direct Apps</button>
+        <button class="primary-btn mint-gradient-btn" id="directSaveBtn" type="button" style="flex:0.58">Save Rules</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Open-Source & Windows SmartScreen Safety Notice Modal -->
+  <div class="modal-backdrop hidden" id="securityNoticeModal">
+    <div class="modal-card modal-cyan">
+      <div class="modal-header-row full-width">
+        <span class="badge-pill-mint" id="secNoticeBadge">🛡️ OPEN-SOURCE VERIFIED</span>
+        <button class="pill-btn mini-lang" id="secNoticeLangToggle" type="button" dir="ltr">FA / EN</button>
+      </div>
+      <div class="modal-title" id="secNoticeTitle">Why Windows May Show an "Unknown Publisher" Warning</div>
+      <p class="modal-body" id="secNoticeBody"></p>
+      <div class="support-box" id="secNoticeVerifyBox"></div>
+      <button class="outline-btn" id="secNoticeGithubBtn" type="button">🔍 View Source &amp; SHA-256 on GitHub</button>
+      <button class="primary-btn cyan-btn" id="secNoticeCloseBtn" type="button">Got It, Continue</button>
     </div>
   </div>
 
