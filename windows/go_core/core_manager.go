@@ -47,6 +47,15 @@ var (
 	atomicAssetFolder atomic.Value
 )
 
+func (m *HotaruManager) SetLastError(err error) {
+	if err == nil {
+		return
+	}
+	m.mu.Lock()
+	m.lastErr = err.Error()
+	m.mu.Unlock()
+}
+
 func (m *HotaruManager) InitEnv(assetDir string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

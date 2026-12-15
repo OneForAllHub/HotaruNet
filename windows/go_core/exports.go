@@ -7,8 +7,16 @@ package main
 */
 import "C"
 import (
+	"fmt"
 	"unsafe"
 )
+
+func recoverFFI(rc *C.int) {
+	if r := recover(); r != nil {
+		manager.SetLastError(fmt.Errorf("core panic recovered: %v", r))
+		*rc = -1
+	}
+}
 
 //export HotaruInitEnv
 func HotaruInitEnv(assetDir *C.char) C.int {
@@ -23,7 +31,8 @@ func HotaruInitEnv(assetDir *C.char) C.int {
 }
 
 //export HotaruStartCore
-func HotaruStartCore(configJSON *C.char) C.int {
+func HotaruStartCore(configJSON *C.char) (rc C.int) {
+	defer recoverFFI(&rc)
 	if configJSON == nil {
 		return -1
 	}
@@ -35,7 +44,8 @@ func HotaruStartCore(configJSON *C.char) C.int {
 }
 
 //export HotaruReloadCore
-func HotaruReloadCore(configJSON *C.char) C.int {
+func HotaruReloadCore(configJSON *C.char) (rc C.int) {
+	defer recoverFFI(&rc)
 	if configJSON == nil {
 		return -1
 	}
@@ -81,7 +91,8 @@ func HotaruProbeLive(
 	outElapsedMs *C.int64_t,
 	outValid *C.int32_t,
 	outRestricted *C.int32_t,
-) C.int {
+) (rc C.int) {
+	defer recoverFFI(&rc)
 	if targetURL == nil {
 		return -1
 	}
@@ -125,7 +136,8 @@ func HotaruProbeOutbound(
 	outBytes *C.int32_t,
 	outElapsedMs *C.int64_t,
 	outValid *C.int32_t,
-) C.int {
+) (rc C.int) {
+	defer recoverFFI(&rc)
 	if configJSON == nil || targetURL == nil {
 		return -1
 	}
@@ -170,7 +182,8 @@ func HotaruProbeOutboundTwoPhase(
 	outSustBytes *C.int32_t,
 	outSustElapsedMs *C.int64_t,
 	outSustValid *C.int32_t,
-) C.int {
+) (rc C.int) {
+	defer recoverFFI(&rc)
 	if configJSON == nil || waveURL == nil {
 		return -1
 	}
@@ -235,7 +248,8 @@ func HotaruProbeGaming(
 	maxRtts C.int32_t,
 	outSent *C.int32_t,
 	outReceived *C.int32_t,
-) C.int {
+) (rc C.int) {
+	defer recoverFFI(&rc)
 	if configJSON == nil || outRtts == nil || maxRtts <= 0 {
 		return -1
 	}
