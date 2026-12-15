@@ -66,9 +66,12 @@ object CoreServiceManager {
     private val watchdogWakeupSignal = Channel<Unit>(Channel.CONFLATED)
     private var smartWatchdogJob: Job? = null
     private var handoverRecoveryJob: Job? = null
+    private var postConnectGateJob: Job? = null
 
     @Volatile
     private var isHandoverRecovery = false
+    @Volatile
+    private var isPostConnectVerified = false
     @Volatile
     private var fastFailoverPending = false
 
@@ -171,15 +174,16 @@ object CoreServiceManager {
         forceImmediateHealthCheck = false
         handoverRecoveryJob?.cancel()
         handoverRecoveryJob = null
+        postConnectGateJob?.cancel()
+        postConnectGateJob = null
         isHandoverRecovery = false
+        isPostConnectVerified = false
         fastFailoverPending = true
         lastHealthyProbeElapsedMs = android.os.SystemClock.elapsedRealtime()
         connectionGeneration.incrementAndGet()
         currentVpnInterface = vpnInterface
         launchCore(service, vpnInterface)
-        HotaruCommunityCounter.onDaemonVpnConnected { SettingsManager.getSocksPort() }
-        startNetworkMonitor(service)
-        startSmartWatchdog(service)
+        startPostConnectVerificationGate(service)
     }
 
     @Throws(Exception::class)
@@ -235,13 +239,11 @@ object CoreServiceManager {
             else -> {}
         }
 
-        if (!isReload) {
-            MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
-        } else {
+        if (isReload && isPostConnectVerified) {
             MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_RUNNING, "")
+            NotificationManager.startSpeedNotification()
         }
-        NotificationManager.startSpeedNotification()
-        LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core started successfully")
+        LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core started (isReload=$isReload verified=$isPostConnectVerified)")
     }
 
     /**
@@ -257,7 +259,10 @@ object CoreServiceManager {
         smartWatchdogJob = null
         handoverRecoveryJob?.cancel()
         handoverRecoveryJob = null
+        postConnectGateJob?.cancel()
+        postConnectGateJob = null
         isHandoverRecovery = false
+        isPostConnectVerified = false
         fastFailoverPending = false
         connectionTestScope.coroutineContext.cancelChildren()
         val service = getService() ?: return false
@@ -344,6 +349,160 @@ object CoreServiceManager {
         )
         networkMonitor = monitor
         monitor.register()
+    }
+
+    /**
+     * 100% Post-Connect Live Verification Gate:
+     * Verifies through the LIVE running tunnel (HTTPS 204 reachability + sustained throughput >= 64 KB/s)
+     * BEFORE finalizing and broadcasting MSG_STATE_START_SUCCESS ("Connected").
+     * Automatically fails over to the next verified node if the live tunnel fails or is slow.
+     */
+    private fun startPostConnectVerificationGate(service: Service) {
+        postConnectGateJob?.cancel()
+        postConnectGateJob = watchdogScope.launch {
+            try {
+                for (attempt in 1..HotaruHealthPolicy.POST_CONNECT_MAX_ATTEMPTS) {
+                    delay(250L)
+                    if (isStopping || !isRunning()) return@launch
+                    val activeGuid = runningGuid
+                    val activeGen = connectionGeneration.get()
+                    val port = SettingsManager.getSocksPort()
+
+                    if (!HotaruSmartEngine.hasPhysicalInternet(service)) {
+                        LogUtil.w(AppConfig.TAG, "PostConnectGate: no physical internet; aborting connect")
+                        break
+                    }
+
+                    var conn = HotaruTunnelProbe.connectivity(port)
+                    if (conn.code != 204 && !isStopping && isRunning()) {
+                        delay(300L)
+                        conn = HotaruTunnelProbe.connectivity(port)
+                    }
+                    ensureActive()
+                    if (isStopping || !isRunning()) return@launch
+                    if (!HotaruHealthPolicy.isCurrent(activeGuid ?: "", activeGen, runningGuid, connectionGeneration.get())) {
+                        continue
+                    }
+
+                    var tp = HotaruTunnelProbe.Response()
+                    if (conn.code == 204) {
+                        tp = HotaruTunnelProbe.throughput(port)
+                        if (!HotaruHealthPolicy.isLiveVerificationPassed(conn.code, tp.validPayload, tp.bytes, tp.elapsedMs) &&
+                            !isStopping && isRunning()
+                        ) {
+                            delay(300L)
+                            tp = HotaruTunnelProbe.throughput(port)
+                        }
+                    }
+                    ensureActive()
+                    if (isStopping || !isRunning()) return@launch
+
+                    val passed = HotaruHealthPolicy.isLiveVerificationPassed(
+                        connectivityCode = conn.code,
+                        validPayload = tp.validPayload,
+                        bytes = tp.bytes,
+                        elapsedMs = tp.elapsedMs,
+                    )
+                    val bps = HotaruHealthPolicy.bytesPerSecond(tp.bytes, tp.elapsedMs)
+                    val gateMsg =
+                        "PostConnectGate attempt=$attempt/${HotaruHealthPolicy.POST_CONNECT_MAX_ATTEMPTS} " +
+                            "guid=$activeGuid conn=${conn.code} bytes=${tp.bytes} elapsedMs=${tp.elapsedMs} " +
+                            "bps=$bps valid=${tp.validPayload} passed=$passed"
+                    android.util.Log.i("HotaruPostConnectGate", gateMsg)
+                    LogUtil.i(AppConfig.TAG, gateMsg)
+
+                    if (passed) {
+                        isPostConnectVerified = true
+                        fastFailoverPending = false
+                        lastHealthyProbeElapsedMs = android.os.SystemClock.elapsedRealtime()
+                        val delayMs = conn.elapsedMs.takeIf { it > 0L } ?: tp.elapsedMs
+                        currentLivePingMs = delayMs
+                        if (!activeGuid.isNullOrBlank()) {
+                            HotaruSmartEngine.recordThroughput(service, activeGuid, tp.bytes, tp.elapsedMs)
+                            MmkvManager.encodeServerTestDelayMillis(activeGuid, delayMs)
+                        }
+                        MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
+                        MessageHelper.sendMsg2UI(
+                            service,
+                            AppConfig.MSG_MEASURE_DELAY_RESULT,
+                            ConnectionTestResult(delayMillis = delayMs),
+                        )
+                        NotificationManager.startSpeedNotification()
+                        HotaruCommunityCounter.onDaemonVpnConnected { SettingsManager.getSocksPort() }
+                        startNetworkMonitor(service)
+                        startSmartWatchdog(service)
+                        return@launch
+                    }
+
+                    if (!activeGuid.isNullOrBlank()) {
+                        HotaruSmartEngine.recordThroughput(service, activeGuid, 0, tp.elapsedMs)
+                        HotaruSmartEngine.blacklistServer(activeGuid)
+                    }
+
+                    if (attempt >= HotaruHealthPolicy.POST_CONNECT_MAX_ATTEMPTS) break
+
+                    var switchedOk = false
+                    failoverMutex.withLock {
+                        if (isStopping || !isRunning()) return@withLock
+                        val failed = runningGuid
+                        val next = HotaruSmartEngine.popHotBackupForInstantSwitch(service, failed)
+                            ?: HotaruSmartEngine.switchToNextVerifiedServer(service, failed)
+                            ?: HotaruSmartEngine.selectBestServer(service, forceRescan = false)
+                        if (next != null && next.guid != failed) {
+                            switchedOk = synchronized(lifecycleLock) {
+                                if (!isStopping && isRunning()) {
+                                    MmkvManager.setSelectServer(next.guid)
+                                    reloadCore(suppressFailureBroadcast = true)
+                                } else {
+                                    false
+                                }
+                            }
+                            val failoverMsg = "PostConnectGate failover: failed=$failed -> next=${next.guid} reloaded=$switchedOk"
+                            android.util.Log.w("HotaruPostConnectGate", failoverMsg)
+                            LogUtil.w(AppConfig.TAG, failoverMsg)
+                        }
+                    }
+                    if (!switchedOk) {
+                        LogUtil.w(AppConfig.TAG, "PostConnectGate: no alternative verified node available")
+                        break
+                    }
+                }
+
+                if (!isStopping) {
+                    LogUtil.e(AppConfig.TAG, "PostConnectGate: live verification failed after all attempts; stopping tunnel")
+                    MessageHelper.sendMsg2UI(
+                        service,
+                        AppConfig.MSG_STATE_START_FAILURE,
+                        "Live tunnel verification failed — no fast reachable route"
+                    )
+                    val ctrl = serviceControl?.get()
+                    if (ctrl != null) {
+                        ctrl.stopService()
+                    } else {
+                        stopCoreLoop()
+                        service.stopSelf()
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "PostConnectGate error: ${e.message}", e)
+                if (!isStopping) {
+                    MessageHelper.sendMsg2UI(
+                        service,
+                        AppConfig.MSG_STATE_START_FAILURE,
+                        e.message ?: "Live tunnel verification failed"
+                    )
+                    val ctrl = serviceControl?.get()
+                    if (ctrl != null) {
+                        ctrl.stopService()
+                    } else {
+                        stopCoreLoop()
+                        service.stopSelf()
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun verifyTunnelHealthAfterSwitch(
@@ -1006,7 +1165,7 @@ object CoreServiceManager {
             val serviceControl = serviceControl?.get() ?: return
             when (intent?.getIntExtra("key", 0)) {
                 AppConfig.MSG_REGISTER_CLIENT -> {
-                    if (isRunning()) {
+                    if (isRunning() && isPostConnectVerified) {
                         MessageHelper.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_RUNNING, "")
                     } else {
                         MessageHelper.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_NOT_RUNNING, "")

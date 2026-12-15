@@ -839,8 +839,184 @@ impl HotaruEngine {
             tokio::time::sleep(rem.min(std::time::Duration::from_millis(80))).await;
         }
 
-        *self.active_profile.lock().unwrap() = Some(sel.winner.clone());
-        *self.last_ping_ms.lock().unwrap() = sel.delay_ms;
+        // 100% Post-Connect Live Verification Gate:
+        // Verify through the LIVE running tunnel itself (HTTPS 204 reachability + sustained 32 KiB
+        // download speed >= 64 KB/s) BEFORE marking the session Connected.
+        let mut active_winner = sel.winner;
+        let mut active_delay_ms = sel.delay_ms;
+        let mut active_network = sel.network;
+        let mut gate_passed = false;
+
+        for attempt in 1..=crate::health_policy::POST_CONNECT_MAX_ATTEMPTS {
+            if self.cancel_flag.load(Ordering::SeqCst)
+                || self.op_epoch.load(Ordering::SeqCst) != my_epoch
+            {
+                if mode == TunnelMode::SystemProxy {
+                    let _ = disable_system_proxy();
+                }
+                core_lib.stop_core();
+                return Err("Cancelled".to_string());
+            }
+
+            let lib_conn = core_lib.clone();
+            let mut conn_res = tokio::task::spawn_blocking(move || {
+                let r1 = lib_conn.probe_live("https://cp.cloudflare.com/generate_204", 0, 4200);
+                if r1.code == 204 {
+                    r1
+                } else {
+                    lib_conn.probe_live("https://www.gstatic.com/generate_204", 0, 4200)
+                }
+            })
+            .await
+            .unwrap_or_default();
+
+            if conn_res.code != 204
+                && !self.cancel_flag.load(Ordering::SeqCst)
+                && self.op_epoch.load(Ordering::SeqCst) == my_epoch
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                let lib_conn2 = core_lib.clone();
+                conn_res = tokio::task::spawn_blocking(move || {
+                    let r1 = lib_conn2.probe_live("https://www.gstatic.com/generate_204", 0, 4200);
+                    if r1.code == 204 {
+                        r1
+                    } else {
+                        lib_conn2.probe_live("https://cp.cloudflare.com/generate_204", 0, 4200)
+                    }
+                })
+                .await
+                .unwrap_or_default();
+            }
+
+            if self.cancel_flag.load(Ordering::SeqCst)
+                || self.op_epoch.load(Ordering::SeqCst) != my_epoch
+            {
+                if mode == TunnelMode::SystemProxy {
+                    let _ = disable_system_proxy();
+                }
+                core_lib.stop_core();
+                return Err("Cancelled".to_string());
+            }
+
+            let mut tp_res = crate::ffi_core::LiveProbeResult::default();
+            if conn_res.code == 204 {
+                let probe_tp = |lib: Arc<CoreLibrary>| {
+                    for u in [
+                        "https://speed.cloudflare.com/__down?bytes=32768",
+                        "https://cdn.jsdelivr.net/npm/axios@1.7.0/dist/axios.min.js",
+                        "https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js",
+                    ] {
+                        let r = lib.probe_live(u, 32_768, 8000);
+                        if r.valid_payload && r.bytes >= crate::health_policy::MIN_PAYLOAD_BYTES {
+                            return r;
+                        }
+                    }
+                    crate::ffi_core::LiveProbeResult::default()
+                };
+                let lib_tp = core_lib.clone();
+                tp_res = tokio::task::spawn_blocking(move || probe_tp(lib_tp))
+                    .await
+                    .unwrap_or_default();
+                if !crate::health_policy::is_live_verification_passed(
+                    conn_res.code,
+                    tp_res.valid_payload,
+                    tp_res.bytes,
+                    tp_res.elapsed_ms,
+                ) && !self.cancel_flag.load(Ordering::SeqCst)
+                    && self.op_epoch.load(Ordering::SeqCst) == my_epoch
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                    let lib_tp2 = core_lib.clone();
+                    tp_res = tokio::task::spawn_blocking(move || probe_tp(lib_tp2))
+                        .await
+                        .unwrap_or_default();
+                }
+            }
+
+            if crate::health_policy::is_live_verification_passed(
+                conn_res.code,
+                tp_res.valid_payload,
+                tp_res.bytes,
+                tp_res.elapsed_ms,
+            ) {
+                crate::smart_engine::record_throughput(
+                    &active_network.network_key,
+                    &active_winner,
+                    tp_res.bytes,
+                    tp_res.elapsed_ms,
+                    tp_res.elapsed_ms,
+                );
+                if conn_res.elapsed_ms > 0 {
+                    active_delay_ms = conn_res.elapsed_ms;
+                }
+                gate_passed = true;
+                break;
+            }
+
+            blacklist_guid(&active_winner.guid);
+            if attempt >= crate::health_policy::POST_CONNECT_MAX_ATTEMPTS {
+                break;
+            }
+
+            let net_now = detect_physical_network();
+            let fresh_bind = if mode == TunnelMode::Tun && !net_now.friendly_name.is_empty() {
+                Some(net_now.friendly_name.clone())
+            } else {
+                bind_if.clone()
+            };
+            let prev_guid = active_winner.guid.clone();
+            let mut next_choice =
+                crate::smart_engine::pop_hot_backup(Some(&prev_guid), &net_now.network_key);
+            if next_choice.is_none() {
+                let cached = peek_cached_verified(Some(&prev_guid), 6);
+                next_choice =
+                    reverify_candidates_for_failover(&cached, &net_now, fresh_bind.as_deref()).await;
+            }
+            if next_choice.is_none() {
+                if let Ok(next_sel) =
+                    select_best_server(false, fresh_bind.as_deref(), &self.cancel_flag).await
+                {
+                    next_choice = Some((next_sel.winner, next_sel.delay_ms));
+                }
+            }
+
+            let Some((next_p, next_delay)) = next_choice else {
+                break;
+            };
+            let Some(next_cfg) = build_runtime_config_json(
+                &next_p,
+                mode,
+                socks_port,
+                http_port,
+                net_now.mtu.max(1280),
+                fresh_bind.as_deref(),
+            ) else {
+                blacklist_guid(&next_p.guid);
+                continue;
+            };
+            if core_lib.reload_core(next_cfg).is_err() {
+                blacklist_guid(&next_p.guid);
+                break;
+            }
+            active_winner = next_p;
+            active_delay_ms = next_delay;
+            active_network = net_now;
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+
+        if !gate_passed {
+            if mode == TunnelMode::SystemProxy {
+                let _ = disable_system_proxy();
+            }
+            core_lib.stop_core();
+            set_self_connected(false);
+            let msg = "Live tunnel verification failed — no fast reachable route".to_string();
+            *self.last_error.lock().unwrap() = Some(msg.clone());
+            return Err(msg);
+        }
+
+        *self.active_profile.lock().unwrap() = Some(active_winner.clone());
+        *self.last_ping_ms.lock().unwrap() = active_delay_ms;
         self.is_running.store(true, Ordering::SeqCst);
         set_self_connected(true);
         set_connect_stage("idle");
@@ -849,11 +1025,11 @@ impl HotaruEngine {
         let reset_notify = Arc::new(Notify::new());
         *self.stop_notify.lock().unwrap() = Some(notify.clone());
         *self.watchdog_reset.lock().unwrap() = Some(reset_notify.clone());
-        let active_guid_prewarm = sel.winner.guid.clone();
-        let active_arc = Arc::new(Mutex::new(sel.winner));
+        let active_guid_prewarm = active_winner.guid.clone();
+        let active_arc = Arc::new(Mutex::new(active_winner));
         *self.watchdog_profile.lock().unwrap() = Some(active_arc.clone());
         let active_clone = self.active_profile.clone();
-        let net_prewarm = sel.network.clone();
+        let net_prewarm = active_network.clone();
         let bind_prewarm = bind_if.clone();
 
         spawn_watchdog_and_telemetry(WatchdogContext {
@@ -861,9 +1037,9 @@ impl HotaruEngine {
             mode,
             socks_port,
             http_port,
-            mtu: sel.network.mtu,
+            mtu: active_network.mtu,
             bind_interface: bind_if,
-            net_key: sel.network.network_key,
+            net_key: active_network.network_key,
             running_flag: self.is_running.clone(),
             stop_notify: notify,
             reset_notify,
