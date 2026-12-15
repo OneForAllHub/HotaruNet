@@ -27,11 +27,11 @@ const STAGE1_CONCURRENCY: usize = 96;
 const STAGE1_TIMEOUT_MS: u64 = 1200;
 const STAGE1_RETRY_TIMEOUT_MS: u64 = 900;
 const STAGE1_TOP_CANDIDATES: usize = 450;
-const STAGE3_CANDIDATES: usize = 32;
-const STAGE3_PROBE_CONCURRENCY: usize = 16;
+const STAGE3_CANDIDATES: usize = 20;
+const STAGE3_PROBE_CONCURRENCY: usize = 8;
 const STAGE3_DEEP_CANDIDATES: usize = 32;
 const STAGE3_RESCUE_CANDIDATES: usize = 16;
-const STAGE3_TIMEOUT_MS: i32 = 5000;
+const STAGE3_TIMEOUT_MS: i32 = 5500;
 const STAGE3_RESCUE_TIMEOUT_MS: i32 = 4500;
 const PROBE_BYTES: i32 = 32_768;
 const SHOOTOUT_PROBE_BYTES: i32 = 65_536;
@@ -508,7 +508,7 @@ pub fn compute_candidate_potential_score(
         TransportTier::DirectDpiShield => 0,
         _ => prebench_kbps.max(0),
     };
-    score += (effective_prebench * 6).clamp(0, 12000);
+    score += (effective_prebench * 4).clamp(0, 8000);
 
     score += match tier {
         TransportTier::RealityVision => 4200,
@@ -562,14 +562,14 @@ fn score_verified_candidate(
         0
     };
     let throughput_score = bps / 100;
-    let ratio = (bps / delay_ms.max(1)).min(bps / 250);
+    let ratio = bps / delay_ms.max(100);
     let prebench_hint = (cand.prebench_kbps / 15).clamp(0, 500);
     let payload_bonus = if bytes >= MIN_PAYLOAD_BYTES {
         5000
     } else {
         -5000
     };
-    let delay_tie = (delay_ms / 5).min(500);
+    let delay_tie = (delay_ms / 3).min(500);
     let score =
         payload_bonus + throughput_score + (ratio / 2) + cand.tier.speed_bonus_ms() + prebench_hint
             - delay_tie;
@@ -816,7 +816,7 @@ async fn rank_tcp_reachable(
             )
             .await
             {
-                let rtt_penalty = (rtt * 6).min(2400);
+                let rtt_penalty = (rtt * 10).min(4500);
                 (
                     idx,
                     CandidatePotential {
@@ -865,7 +865,7 @@ async fn rank_tcp_reachable(
                 )
                 .await
                 {
-                    let rtt_penalty = (rtt * 6).min(2400);
+                    let rtt_penalty = (rtt * 10).min(4500);
                     (
                         CandidatePotential {
                             score: cand.score - rtt_penalty,
@@ -1267,9 +1267,9 @@ async fn verify_finalists_shootout(
     }
 
     survivors.sort_by(|a, b| {
-        b.speed_bps
-            .cmp(&a.speed_bps)
-            .then_with(|| b.score.cmp(&a.score))
+        b.score
+            .cmp(&a.score)
+            .then_with(|| b.speed_bps.cmp(&a.speed_bps))
             .then_with(|| a.delay_ms.cmp(&b.delay_ms))
     });
     survivors.extend(remainder);
@@ -1477,9 +1477,9 @@ async fn verify_candidate_batch_two_phase(
         h.abort();
     }
     winners.sort_by(|a, b| {
-        b.speed_bps
-            .cmp(&a.speed_bps)
-            .then_with(|| b.score.cmp(&a.score))
+        b.score
+            .cmp(&a.score)
+            .then_with(|| b.speed_bps.cmp(&a.speed_bps))
             .then_with(|| a.delay_ms.cmp(&b.delay_ms))
     });
     (winners, any_sustained)
@@ -1641,9 +1641,9 @@ async fn verify_candidate_batch_with_goal(
     });
 
     winners.sort_by(|a, b| {
-        b.speed_bps
-            .cmp(&a.speed_bps)
-            .then_with(|| b.score.cmp(&a.score))
+        b.score
+            .cmp(&a.score)
+            .then_with(|| b.speed_bps.cmp(&a.speed_bps))
             .then_with(|| {
                 let qa = qualities.get(&a.profile.guid).cloned().unwrap_or_default();
                 let qb = qualities.get(&b.profile.guid).cloned().unwrap_or_default();
@@ -2683,9 +2683,9 @@ pub async fn select_best_server(
                     || (best_bps >= MIN_SATISFICING_WIRE_BPS && reserve_winners.len() >= 2);
                 if satisfied {
                     reserve_winners.sort_by(|a, b| {
-                        b.speed_bps
-                            .cmp(&a.speed_bps)
-                            .then_with(|| b.score.cmp(&a.score))
+                        b.score
+                            .cmp(&a.score)
+                            .then_with(|| b.speed_bps.cmp(&a.speed_bps))
                             .then_with(|| a.delay_ms.cmp(&b.delay_ms))
                     });
                     return Ok(commit_winners(&reserve_winners, net, total_pool_len, false));
@@ -2753,9 +2753,9 @@ pub async fn select_best_server(
 
     if !reserve_winners.is_empty() {
         reserve_winners.sort_by(|a, b| {
-            b.speed_bps
-                .cmp(&a.speed_bps)
-                .then_with(|| b.score.cmp(&a.score))
+            b.score
+                .cmp(&a.score)
+                .then_with(|| b.speed_bps.cmp(&a.speed_bps))
                 .then_with(|| a.delay_ms.cmp(&b.delay_ms))
         });
         return Ok(commit_winners(&reserve_winners, net, total_pool_len, false));
@@ -2830,7 +2830,12 @@ pub async fn select_best_server(
             )
             .await;
             if !winners.is_empty() {
-                return Ok(commit_winners(&winners, net, total_pool_len, false));
+                let confirmed =
+                    verify_finalists_shootout(winners, &net, JSDELIVR_PAYLOAD_URL, bind_if, true)
+                        .await;
+                if !confirmed.is_empty() {
+                    return Ok(commit_winners(&confirmed, net, total_pool_len, false));
+                }
             }
         }
     }
@@ -2878,6 +2883,27 @@ mod tests {
         let vf = score_verified_candidate(&fast, 200, 110, 32_768);
         let vs = score_verified_candidate(&slow, 900, 320, 32_768);
         assert!(vf.score > vs.score);
+    }
+
+    #[test]
+    fn lower_latency_wins_when_throughput_is_comparable() {
+        let eu = CandidatePotential {
+            profile: create_direct_dpi_profile(),
+            prebench_kbps: 1500,
+            tier: TransportTier::RealityVision,
+            score: 0,
+            user_rtt_ms: 0,
+        };
+        let us = CandidatePotential {
+            profile: create_direct_dpi_profile(),
+            prebench_kbps: 5000,
+            tier: TransportTier::RealityVision,
+            score: 0,
+            user_rtt_ms: 0,
+        };
+        let v_eu = score_verified_candidate(&eu, 140, 110, 32_768);
+        let v_us = score_verified_candidate(&us, 420, 380, 32_768);
+        assert!(v_eu.score > v_us.score);
     }
 
     #[test]

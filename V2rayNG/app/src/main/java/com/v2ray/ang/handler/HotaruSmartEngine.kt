@@ -272,10 +272,10 @@ object HotaruSmartEngine {
     private const val STAGE1_TOP_CANDIDATES = 450
     private const val STAGE2_CONCURRENCY = 24
     private const val STAGE2_TIMEOUT_MS = 4500L
-    private const val STAGE3_TIMEOUT_MS = 5000L
+    private const val STAGE3_TIMEOUT_MS = 5500L
     private const val STAGE3_RESCUE_TIMEOUT_MS = 4500L
-    private const val STAGE3_CANDIDATES = 32
-    private const val STAGE3_PROBE_CONCURRENCY = 32
+    private const val STAGE3_CANDIDATES = 20
+    private const val STAGE3_PROBE_CONCURRENCY = 8
     private const val STAGE3_DEEP_CANDIDATES = 32
     private const val STAGE3_RESCUE_CANDIDATES = 16
     private const val STAGE3_GOOGLE_URL = "https://www.gstatic.com/generate_204"
@@ -1115,7 +1115,7 @@ object HotaruSmartEngine {
             TransportTier.DIRECT_DPI_SHIELD -> 0L
             else -> prebenchKbps.coerceAtLeast(0L)
         }
-        score += (effectivePrebench * 6L).coerceIn(0L, 12000L)
+        score += (effectivePrebench * 4L).coerceIn(0L, 8000L)
 
         // 4. Network-Adaptive Anti-Censorship Transport Tier Priority
         score += when (tier) {
@@ -1170,12 +1170,12 @@ object HotaruSmartEngine {
             bytes > 0 -> HotaruHealthPolicy.bytesPerSecond(bytes, delay)
             else -> 0L
         }
-        // Server throughput (Bps) dominates; ping only acts as a mild tie-breaker between comparable speeds.
+        // Server throughput (Bps) dominates; throughput/latency ratio rewards responsive low-RTT routes fairly.
         val throughputScore = empiricalBps / 100L
-        val throughputLatencyRatio = (empiricalBps / delay.coerceAtLeast(1L)).coerceAtMost(empiricalBps / 250L)
+        val throughputLatencyRatio = empiricalBps / delay.coerceAtLeast(100L)
         val prebenchHint = (cand.prebenchKbps / 15L).coerceIn(0L, 500L)
         val payloadBonus = if (bytes >= HotaruHealthPolicy.MIN_PAYLOAD_BYTES) 5000L else -5000L
-        val delayTieBreaker = (delay / 5L).coerceAtMost(500L)
+        val delayTieBreaker = (delay / 3L).coerceAtMost(500L)
         val finalScore = payloadBonus + throughputScore + (throughputLatencyRatio / 2L) + cand.tier.speedBonusMs + prebenchHint - delayTieBreaker
         return VerifiedCandidate(cand.guid, cand.profile, delay, cand.prebenchKbps, cand.tier, finalScore, empiricalBps)
     }
@@ -1373,18 +1373,32 @@ object HotaruSmartEngine {
                     skipFragile = false,
                 )
                 if (fastPathBatch.isNotEmpty()) {
-                    val fastOutcome = verifyCandidateBatchWithSustainedUpgrade(
+                    var fastOutcome = verifyCandidateBatchWithSustainedUpgrade(
                         appContext = appContext,
                         batch = fastPathBatch,
                         scanNetwork = scanNetwork,
                         payloadUrl = STAGE3_CF_PAYLOAD_URL,
-                        timeoutMs = 4200L,
+                        timeoutMs = STAGE3_TIMEOUT_MS,
                         stageLabel = "FastPath",
                         earlyTargetWinners = 3,
                         graceWindowMs = 850L,
                         blacklistOnFailure = false,
                         requireSustainedFinalists = 3,
                     )
+                    if (fastOutcome.sustainedFinalists.isEmpty() && fastOutcome.waveWinners.isEmpty()) {
+                        fastOutcome = verifyCandidateBatchWithSustainedUpgrade(
+                            appContext = appContext,
+                            batch = fastPathBatch,
+                            scanNetwork = scanNetwork,
+                            payloadUrl = STAGE3_GOOGLE_CDN_PAYLOAD_URL,
+                            timeoutMs = STAGE3_TIMEOUT_MS,
+                            stageLabel = "FastPathGoogle",
+                            earlyTargetWinners = 3,
+                            graceWindowMs = 850L,
+                            blacklistOnFailure = false,
+                            requireSustainedFinalists = 3,
+                        )
+                    }
                     if (scanNetwork.isNotEmpty() && evidenceNetwork(appContext) != scanNetwork) {
                         _connectStageFlow.value = ConnectStage.IDLE
                         return@withLock null
@@ -1427,8 +1441,8 @@ object HotaruSmartEngine {
             // Start with jsDelivr 35 KiB (fastest/least throttled on Iran ISPs), then Cloudflare 32 KiB & Google CDN.
             val batchStages = listOf(
                 Triple("Batch 1", STAGE3_FALLBACK_PAYLOAD_URL, ConnectStage.SPEED_TEST_WAVE_1),
-                Triple("Batch 2", STAGE3_CF_PAYLOAD_URL, ConnectStage.SPEED_TEST_WAVE_2),
-                Triple("Batch 3", STAGE3_GOOGLE_CDN_PAYLOAD_URL, ConnectStage.SPEED_TEST_WAVE_3),
+                Triple("Batch 2", STAGE3_GOOGLE_CDN_PAYLOAD_URL, ConnectStage.SPEED_TEST_WAVE_2),
+                Triple("Batch 3", STAGE3_CF_PAYLOAD_URL, ConnectStage.SPEED_TEST_WAVE_3),
             )
             for ((idxStage, stageTriple) in batchStages.withIndex()) {
                 val (stageName, payloadUrl, stageEnum) = stageTriple
@@ -1472,11 +1486,15 @@ object HotaruSmartEngine {
                     return@withLock null
                 }
                 val verified = batchOutcome.waveWinners
+                if (verified.isEmpty() && batchOutcome.sustainedFinalists.isEmpty()) {
+                    // Entire wave failed (likely CDN URL blocked/throttled on this ISP); do not poison top candidates.
+                    batch.forEach { blacklistedGuids.remove(it.guid) }
+                }
                 if (batchOutcome.sustainedFinalists.isNotEmpty()) {
                     pendingFinalists.clear()
                     val existingGuids = reserveWinners.map { it.guid }.toSet()
                     reserveWinners.addAll(batchOutcome.sustainedFinalists.filter { it.guid !in existingGuids })
-                    val bestSoFar = reserveWinners.maxByOrNull { it.wireBps * 10L + it.finalScore }
+                    val bestSoFar = reserveWinners.maxByOrNull { it.finalScore }
                     val bestBps = bestSoFar?.wireBps ?: 0L
                     val highSpeedSatisfied =
                         (bestBps >= FAST_ENOUGH_FINALIST_WIRE_BPS && reserveWinners.isNotEmpty()) ||
@@ -1501,11 +1519,7 @@ object HotaruSmartEngine {
                 }
             }
             if (pendingFinalists.isNotEmpty()) {
-                val shootoutPool = pendingFinalists.sortedWith(
-                    compareByDescending<VerifiedCandidate> { it.wireBps }
-                        .thenByDescending { it.finalScore }
-                        .thenBy { it.delayMs }
-                )
+                val shootoutPool = sortReserveWinnersBySpeed(pendingFinalists)
                 pendingFinalists.clear()
                 val confirmed = verifyFinalistsWithTunnelProbe(
                     appContext = appContext,
@@ -1637,7 +1651,7 @@ object HotaruSmartEngine {
                         appContext = appContext,
                         candidates = rescueWinners,
                         scanNetwork = scanNetwork,
-                        requirePayload = false,
+                        requirePayload = true,
                     )
                     if (confirmed.isNotEmpty()) {
                         _connectStageFlow.value = ConnectStage.LOCKING_TUNNEL
@@ -1722,7 +1736,7 @@ object HotaruSmartEngine {
                             if (tcpMs >= 0L) {
                                 // Blend live ISP RTT into throughput-dominated score without letting low-ping slow nodes
                                 // starve high-bandwidth distant routes (GEMINI.md Rules 2 & 3).
-                                val rttPenalty = (tcpMs * 6L).coerceAtMost(2400L)
+                                val rttPenalty = (tcpMs * 10L).coerceAtMost(4500L)
                                 Triple(
                                     idx,
                                     cand.copy(
@@ -1756,7 +1770,7 @@ object HotaruSmartEngine {
                                 SpeedtestManager.socketConnectTime(host, cand.port, STAGE1_RETRY_TIMEOUT_MS)
                             } else -1L
                             if (tcpMs >= 0L) {
-                                val rttPenalty = (tcpMs * 6L).coerceAtMost(2400L)
+                                val rttPenalty = (tcpMs * 10L).coerceAtMost(4500L)
                                 cand.copy(userRttMs = tcpMs, potentialScore = cand.potentialScore - rttPenalty) to true
                             } else {
                                 cand to false
@@ -2070,18 +2084,8 @@ object HotaruSmartEngine {
                 }
             }
 
-            val sortedWave = verified.sortedWith(
-                compareByDescending<VerifiedCandidate> { it.wireBps }
-                    .thenByDescending { it.finalScore }
-                    .thenBy { it.delayMs }
-            )
-            val combinedPool = (sortedWave + pendingSeed)
-                .distinctBy { it.guid }
-                .sortedWith(
-                    compareByDescending<VerifiedCandidate> { it.wireBps }
-                        .thenByDescending { it.finalScore }
-                        .thenBy { it.delayMs }
-                )
+            val sortedWave = sortReserveWinnersBySpeed(verified)
+            val combinedPool = sortReserveWinnersBySpeed((sortedWave + pendingSeed).distinctBy { it.guid })
             val shouldUpgradeNow = requireSustainedFinalists > 0 && combinedPool.isNotEmpty() && (
                 !deferSingleSlowWave ||
                     sortedWave.size >= 2 ||
@@ -2945,7 +2949,7 @@ object HotaruSmartEngine {
                 val waveSpecs = listOf(
                     "HotPrewarm" to STAGE3_FALLBACK_PAYLOAD_URL,
                     "HotPrewarmWave2" to STAGE3_CF_PAYLOAD_URL,
-                    "HotPrewarmWave3" to STAGE3_FALLBACK_PAYLOAD_URL,
+                    "HotPrewarmWave3" to STAGE3_GOOGLE_CDN_PAYLOAD_URL,
                 )
                 for ((stageLabel, payloadUrl) in waveSpecs) {
                     if (sustainedWinners.size >= needed || prewarmPendingRerun.get()) break
@@ -2963,7 +2967,7 @@ object HotaruSmartEngine {
                             batch = candidates,
                             scanNetwork = scanNet,
                             payloadUrl = payloadUrl,
-                            timeoutMs = 4500L,
+                            timeoutMs = STAGE3_TIMEOUT_MS,
                             stageLabel = stageLabel,
                             earlyTargetWinners = (remainingNeeded * 2).coerceAtLeast(4),
                             graceWindowMs = 1200L,
@@ -3305,8 +3309,8 @@ object HotaruSmartEngine {
 
     private fun sortReserveWinnersBySpeed(candidates: List<VerifiedCandidate>): List<VerifiedCandidate> =
         candidates.sortedWith(
-            compareByDescending<VerifiedCandidate> { it.wireBps }
-                .thenByDescending { it.finalScore }
+            compareByDescending<VerifiedCandidate> { it.finalScore }
+                .thenByDescending { it.wireBps }
                 .thenBy { it.delayMs }
         )
 
