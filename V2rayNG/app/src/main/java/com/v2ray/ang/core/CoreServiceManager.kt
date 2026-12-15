@@ -386,8 +386,11 @@ object CoreServiceManager {
 
                     var tp = HotaruTunnelProbe.Response()
                     if (conn.code == 204) {
+                        val tpStart = android.os.SystemClock.elapsedRealtime()
                         tp = HotaruTunnelProbe.throughput(port)
+                        val tpWallMs = android.os.SystemClock.elapsedRealtime() - tpStart
                         if (!HotaruHealthPolicy.isLiveVerificationPassed(conn.code, tp.validPayload, tp.bytes, tp.elapsedMs) &&
+                            tpWallMs < 6_000L &&
                             !isStopping && isRunning()
                         ) {
                             delay(300L)

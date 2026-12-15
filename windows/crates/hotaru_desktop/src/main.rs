@@ -27,6 +27,7 @@ struct TrayHandles {
 struct AppState {
     engine: Arc<HotaruEngine>,
     tray: Arc<std::sync::Mutex<Option<TrayHandles>>>,
+    speedtest_cancel: std::sync::Mutex<Option<(Arc<std::sync::atomic::AtomicBool>, tokio::task::AbortHandle)>>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -244,6 +245,49 @@ impl From<IpcStatusSnapshot> for UiStatusView {
             active_country: s.active_country,
             error_message: s.error_message,
         }
+    }
+}
+
+#[tauri::command]
+async fn start_speedtest(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let snap = state.engine.snapshot().await;
+    if !snap.is_running {
+        return Err("NOT_CONNECTED".to_string());
+    }
+    let http_port = if snap.http_port > 0 {
+        snap.http_port
+    } else {
+        state.engine.active_http_port()
+    };
+
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cancel_task = cancel.clone();
+    let handle = tokio::spawn(async move {
+        hotaru_core::speedtest::run_tunnel_speedtest(http_port, cancel_task, |progress| {
+            let _ = app.emit("speedtest-progress", progress);
+        })
+        .await;
+    });
+    {
+        let mut guard = state.speedtest_cancel.lock().unwrap();
+        if let Some((prev_flag, prev_abort)) = guard.take() {
+            prev_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            prev_abort.abort();
+        }
+        *guard = Some((cancel, handle.abort_handle()));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_speedtest(state: State<'_, AppState>) {
+    let mut guard = state.speedtest_cancel.lock().unwrap();
+    if let Some((prev_flag, prev_abort)) = guard.take() {
+        prev_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        prev_abort.abort();
     }
 }
 
@@ -1250,8 +1294,11 @@ fn main() {
         .manage(AppState {
             engine: engine.clone(),
             tray: tray_slot.clone(),
+            speedtest_cancel: std::sync::Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
+            start_speedtest,
+            cancel_speedtest,
             get_settings,
             get_status,
             toggle_connection,

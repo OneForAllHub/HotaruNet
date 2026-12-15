@@ -311,10 +311,11 @@ object HotaruSmartEngine {
     private const val STAGE1_TOP_CANDIDATES = 450
     private const val STAGE2_CONCURRENCY = 24
     private const val STAGE2_TIMEOUT_MS = 4500L
-    private const val STAGE3_TIMEOUT_MS = 7500L
+    private const val STAGE3_TIMEOUT_MS = 4800L
+    private const val FAST_PATH_TIMEOUT_MS = 4200L
     private const val STAGE3_RESCUE_TIMEOUT_MS = 4500L
-    private const val STAGE3_CANDIDATES = 20
-    private const val STAGE3_PROBE_CONCURRENCY = 8
+    private const val STAGE3_CANDIDATES = 16
+    private const val STAGE3_PROBE_CONCURRENCY = 16
     private const val STAGE3_DEEP_CANDIDATES = 32
     private const val STAGE3_RESCUE_CANDIDATES = 16
     private const val STAGE3_GOOGLE_URL = "https://www.gstatic.com/generate_204"
@@ -324,13 +325,13 @@ object HotaruSmartEngine {
     private const val STAGE3_CF_PAYLOAD_URL = "https://speed.cloudflare.com/__down?bytes=32768"
     private const val STAGE3_PAYLOAD_URL = STAGE3_CF_PAYLOAD_URL
     private const val STAGE3_FALLBACK_PAYLOAD_URL = "https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"
-    private const val STAGE3_GOOGLE_CDN_PAYLOAD_URL = "https://ajax.googleapis.com/ajax/libs/webfont/1.6.26/webfont.js"
+    private const val STAGE3_GOOGLE_CDN_PAYLOAD_URL = "https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js"
     private const val PAYLOAD_PROBE_BYTES = 32_768
     private const val BLACKLIST_TTL_MS = 3 * 60_000L
     private const val MIN_SATISFICING_WIRE_BPS = 256_000L
     private const val FAST_ENOUGH_FINALIST_WIRE_BPS = 512_000L
     private const val FAST_PATH_MAX_CANDIDATES = 6
-    private const val FAST_PATH_MIN_WIRE_BPS = 256_000L
+    private const val FAST_PATH_MIN_WIRE_BPS = 128_000L
     private const val HOT_BACKUP_MAX = 3
     private const val HOT_BACKUP_TTL_MS = 120_000L
     private const val PREWARM_COOLDOWN_MS = 2 * 60_000L
@@ -1413,37 +1414,24 @@ object HotaruSmartEngine {
                     skipFragile = false,
                 )
                 if (fastPathBatch.isNotEmpty()) {
-                    var fastOutcome = verifyCandidateBatchWithSustainedUpgrade(
+                    val fastOutcome = verifyCandidateBatchWithSustainedUpgrade(
                         appContext = appContext,
                         batch = fastPathBatch,
                         scanNetwork = scanNetwork,
-                        payloadUrl = STAGE3_CF_PAYLOAD_URL,
-                        timeoutMs = STAGE3_TIMEOUT_MS,
+                        payloadUrl = STAGE3_GOOGLE_CDN_PAYLOAD_URL,
+                        timeoutMs = FAST_PATH_TIMEOUT_MS,
                         stageLabel = "FastPath",
-                        earlyTargetWinners = 3,
-                        graceWindowMs = 850L,
+                        earlyTargetWinners = 2,
+                        graceWindowMs = 500L,
                         blacklistOnFailure = false,
-                        requireSustainedFinalists = 3,
+                        requireSustainedFinalists = 0,
                     )
-                    if (fastOutcome.sustainedFinalists.isEmpty() && fastOutcome.waveWinners.isEmpty()) {
-                        fastOutcome = verifyCandidateBatchWithSustainedUpgrade(
-                            appContext = appContext,
-                            batch = fastPathBatch,
-                            scanNetwork = scanNetwork,
-                            payloadUrl = STAGE3_GOOGLE_CDN_PAYLOAD_URL,
-                            timeoutMs = STAGE3_TIMEOUT_MS,
-                            stageLabel = "FastPathGoogle",
-                            earlyTargetWinners = 3,
-                            graceWindowMs = 850L,
-                            blacklistOnFailure = false,
-                            requireSustainedFinalists = 3,
-                        )
-                    }
                     if (scanNetwork.isNotEmpty() && evidenceNetwork(appContext) != scanNetwork) {
                         _connectStageFlow.value = ConnectStage.IDLE
                         return@withLock null
                     }
-                    val fastBest = fastOutcome.sustainedFinalists.firstOrNull()
+                    val fastCandidates = fastOutcome.sustainedFinalists.ifEmpty { fastOutcome.waveWinners }
+                    val fastBest = fastCandidates.firstOrNull()
                     if (fastBest != null && fastBest.wireBps >= FAST_PATH_MIN_WIRE_BPS) {
                         val mergedFast = sortReserveWinnersBySpeed(
                             (fastOutcome.sustainedFinalists + fastOutcome.waveWinners).distinctBy { it.guid }
@@ -1478,10 +1466,10 @@ object HotaruSmartEngine {
             val wave1FailedPool = ArrayList<CandidatePotential>(STAGE3_CANDIDATES)
             val reserveWinners = ArrayList<VerifiedCandidate>(12)
             val pendingFinalists = ArrayList<VerifiedCandidate>(12)
-            // Start with jsDelivr 35 KiB (fastest/least throttled on Iran ISPs), then Cloudflare 32 KiB & Google CDN.
+            // Start with Google CDN (least throttled on Iran ISPs), then jsDelivr & Cloudflare 32 KiB.
             val batchStages = listOf(
-                Triple("Batch 1", STAGE3_FALLBACK_PAYLOAD_URL, ConnectStage.SPEED_TEST_WAVE_1),
-                Triple("Batch 2", STAGE3_GOOGLE_CDN_PAYLOAD_URL, ConnectStage.SPEED_TEST_WAVE_2),
+                Triple("Batch 1", STAGE3_GOOGLE_CDN_PAYLOAD_URL, ConnectStage.SPEED_TEST_WAVE_1),
+                Triple("Batch 2", STAGE3_FALLBACK_PAYLOAD_URL, ConnectStage.SPEED_TEST_WAVE_2),
                 Triple("Batch 3", STAGE3_CF_PAYLOAD_URL, ConnectStage.SPEED_TEST_WAVE_3),
             )
             for ((idxStage, stageTriple) in batchStages.withIndex()) {
@@ -1515,9 +1503,9 @@ object HotaruSmartEngine {
                     timeoutMs = STAGE3_TIMEOUT_MS,
                     stageLabel = stageName,
                     earlyTargetWinners = 6,
-                    graceWindowMs = 1800L,
+                    graceWindowMs = 1000L,
                     blacklistOnFailure = stageName != "Batch 1",
-                    requireSustainedFinalists = 4,
+                    requireSustainedFinalists = 3,
                     pendingSeed = pendingFinalists,
                     deferSingleSlowWave = !isLastWave,
                 )
@@ -1538,7 +1526,8 @@ object HotaruSmartEngine {
                     val bestBps = bestSoFar?.wireBps ?: 0L
                     val highSpeedSatisfied =
                         (bestBps >= FAST_ENOUGH_FINALIST_WIRE_BPS && reserveWinners.isNotEmpty()) ||
-                            (bestBps >= MIN_SATISFICING_WIRE_BPS && reserveWinners.size >= 2)
+                            (bestBps >= MIN_SATISFICING_WIRE_BPS && reserveWinners.size >= 2) ||
+                            (bestBps >= 128_000L && reserveWinners.isNotEmpty())
                     if (highSpeedSatisfied) {
                         val finalSorted = sortReserveWinnersBySpeed(reserveWinners)
                         _connectStageFlow.value = ConnectStage.LOCKING_TUNNEL
@@ -2195,11 +2184,11 @@ object HotaruSmartEngine {
                         var fastWins = 0
                         while (remFinalists > 0) {
                             val waitMs = if (finalistGraceStartedAt > 0L) {
-                                val targetGrace = if (fastWins >= 1) 1_100L else 1_800L
+                                val targetGrace = if (fastWins >= 1) 800L else 1_200L
                                 val elapsed = android.os.SystemClock.elapsedRealtime() - finalistGraceStartedAt
                                 (targetGrace - elapsed).coerceAtLeast(1L)
                             } else {
-                                6_200L
+                                4_800L
                             }
                             val pair = withTimeoutOrNull(waitMs) { finalistChan.receive() } ?: break
                             remFinalists--

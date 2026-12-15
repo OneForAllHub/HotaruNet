@@ -348,6 +348,8 @@ fun MinimalVpnHome(
     var showAboutDialog by rememberSaveable { mutableStateOf(false) }
     var showPerAppDialog by rememberSaveable { mutableStateOf(false) }
     var showGamingBetaDialog by rememberSaveable { mutableStateOf(false) }
+    var showSpeedtestDialog by rememberSaveable { mutableStateOf(false) }
+    var showSpeedtestDisconnectedPrompt by rememberSaveable { mutableStateOf(false) }
     var gamingModeEnabled by remember {
         mutableStateOf(MmkvManager.decodeSettingsBool(AppConfig.PREF_HOTARU_GAMING_MODE, false))
     }
@@ -520,6 +522,28 @@ fun MinimalVpnHome(
         )
     }
 
+    if (showSpeedtestDialog) {
+        LaunchedEffect(isRunning) {
+            if (!isRunning) {
+                // Cancel active speedtest if VPN disconnects mid-test
+                showSpeedtestDialog = false
+            }
+        }
+        HotaruSpeedtestDialog(
+            isPersian = isPersian,
+            activeMethodLabel = activeMethodLabel,
+            onDismiss = { showSpeedtestDialog = false },
+        )
+    }
+
+    if (showSpeedtestDisconnectedPrompt) {
+        HotaruSpeedtestDisconnectedDialog(
+            isPersian = isPersian,
+            onConnectNow = onToggleConnection,
+            onDismiss = { showSpeedtestDisconnectedPrompt = false },
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -546,9 +570,11 @@ fun MinimalVpnHome(
             )
 
             Column(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
             ) {
                 val statusLabel = when {
                     isRunning -> {
@@ -766,6 +792,35 @@ fun MinimalVpnHome(
                                         ),
                                     )
                                 }
+                            }
+                        }
+
+                        // In-App Tunnel Speedtest Trigger
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = HotaruMint.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, HotaruMint.copy(alpha = 0.52f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { showSpeedtestDialog = true },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Text(
+                                    text = "⚡",
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                                Text(
+                                    text = if (isPersian) "تست سرعت" else "Speedtest",
+                                    maxLines = 1,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        color = HotaruMint,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                )
                             }
                         }
                     }

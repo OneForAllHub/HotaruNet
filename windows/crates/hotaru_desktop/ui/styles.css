@@ -1377,3 +1377,230 @@ html[dir="rtl"] .autopilot-tag {
 }
 
 .hidden { display: none !important; }
+
+
+/* ==================== In-App Tunnel Speedtest ==================== */
+.idle-speedtest-btn {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(21, 24, 40, 0.85);
+  border: 1px solid rgba(0, 229, 255, 0.34);
+  color: var(--neon-cyan);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.idle-speedtest-btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(0, 245, 212, 0.72);
+  background: rgba(0, 229, 255, 0.12);
+}
+
+.speedtest-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(0, 245, 212, 0.14);
+  border: 1px solid rgba(0, 245, 212, 0.52);
+  color: var(--hotaru-mint);
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+.speedtest-btn:hover {
+  transform: translateY(-1px);
+  background: rgba(0, 245, 212, 0.24);
+}
+
+.speedtest-backdrop {
+  background: radial-gradient(circle at center, rgba(10, 20, 40, 0.96) 0%, rgba(4, 7, 14, 0.98) 65%, #020409 100%);
+  padding: 16px;
+  z-index: 30;
+}
+
+.speedtest-shell {
+  width: 100%;
+  max-width: 370px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.speedtest-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.speedtest-title {
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 1.4px;
+  color: #ffffff;
+}
+
+.speedtest-ring-wrap {
+  position: relative;
+  width: 244px;
+  height: 244px;
+  display: grid;
+  place-items: center;
+}
+
+#speedtestCanvas {
+  width: 244px;
+  height: 244px;
+  display: block;
+}
+
+.speedtest-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.speedtest-phase-badge {
+  padding: 3px 12px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 1.3px;
+  background: rgba(0, 240, 255, 0.16);
+  border: 1px solid rgba(0, 240, 255, 0.50);
+  color: #00F0FF;
+}
+.speedtest-phase-badge.phase-ping {
+  background: rgba(139, 127, 255, 0.18);
+  border-color: rgba(139, 127, 255, 0.55);
+  color: #B8AEFF;
+}
+.speedtest-phase-badge.phase-upload,
+.speedtest-phase-badge.phase-done {
+  background: rgba(0, 245, 212, 0.16);
+  border-color: rgba(0, 245, 212, 0.55);
+  color: var(--hotaru-mint);
+}
+.speedtest-phase-badge.phase-error {
+  background: rgba(255, 42, 133, 0.18);
+  border-color: rgba(255, 42, 133, 0.55);
+  color: var(--cyber-magenta);
+}
+
+.speedtest-main-val {
+  font-size: 38px;
+  font-weight: 900;
+  line-height: 1.05;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.speedtest-main-unit {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted-text);
+}
+
+.speedtest-wordmark {
+  width: 78%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.wordmark-line {
+  flex: 1;
+  height: 1px;
+}
+.wordmark-line.left {
+  background: linear-gradient(90deg, transparent, rgba(0, 240, 255, 0.55));
+}
+.wordmark-line.right {
+  background: linear-gradient(90deg, rgba(0, 240, 255, 0.55), transparent);
+}
+.wordmark-text {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 1.6px;
+  color: #9DF6FF;
+  text-shadow: 0 0 12px rgba(0, 240, 255, 0.45);
+}
+
+.speedtest-error {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 42, 133, 0.12);
+  border: 1px solid rgba(255, 42, 133, 0.42);
+  color: #ffffff;
+  font-size: 11.5px;
+  text-align: center;
+  line-height: 1.5;
+}
+
+.speedtest-metrics-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.speedtest-metric-card {
+  padding: 10px 8px;
+  border-radius: 14px;
+  background: rgba(13, 19, 34, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.speedtest-metric-card.ping { border-color: rgba(139, 127, 255, 0.36); }
+.speedtest-metric-card.down { border-color: rgba(0, 240, 255, 0.36); }
+.speedtest-metric-card.up { border-color: rgba(0, 245, 212, 0.36); }
+
+.st-metric-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+}
+.speedtest-metric-card.ping .st-metric-lbl { color: #B8AEFF; }
+.speedtest-metric-card.down .st-metric-lbl { color: #00F0FF; }
+.speedtest-metric-card.up .st-metric-lbl { color: var(--hotaru-mint); }
+
+.st-metric-val-row {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+}
+.st-metric-val {
+  font-size: 16px;
+  font-weight: 900;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+.st-metric-unit {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted-text);
+}
+
+.speedtest-actions {
+  width: 100%;
+  display: flex;
+  gap: 10px;
+}

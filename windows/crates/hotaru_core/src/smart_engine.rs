@@ -27,17 +27,17 @@ const STAGE1_CONCURRENCY: usize = 96;
 const STAGE1_TIMEOUT_MS: u64 = 1200;
 const STAGE1_RETRY_TIMEOUT_MS: u64 = 900;
 const STAGE1_TOP_CANDIDATES: usize = 450;
-const STAGE3_CANDIDATES: usize = 20;
-const STAGE3_PROBE_CONCURRENCY: usize = 8;
+const STAGE3_CANDIDATES: usize = 16;
+const STAGE3_PROBE_CONCURRENCY: usize = 16;
 const STAGE3_DEEP_CANDIDATES: usize = 32;
 const STAGE3_RESCUE_CANDIDATES: usize = 16;
-const STAGE3_TIMEOUT_MS: i32 = 7500;
+const STAGE3_TIMEOUT_MS: i32 = 4800;
 const STAGE3_RESCUE_TIMEOUT_MS: i32 = 4500;
 const PROBE_BYTES: i32 = 32_768;
 const SHOOTOUT_PROBE_BYTES: i32 = 65_536;
 const SUSTAINED_STREAM_BYTES: i32 = 65_536;
 const FAST_PATH_MAX_CANDIDATES: usize = 6;
-const FAST_PATH_MIN_WIRE_BPS: i64 = 256_000;
+const FAST_PATH_MIN_WIRE_BPS: i64 = 128_000;
 const WARM_CACHE_MAX: usize = 8;
 const WARM_CACHE_TTL_MS: i64 = 24 * 60 * 60_000;
 
@@ -127,7 +127,9 @@ const CF_SUSTAINED_URL: &str = "https://speed.cloudflare.com/__down?bytes=65536"
 const JSDELIVR_PAYLOAD_URL: &str = "https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js";
 const JSDELIVR_SUSTAINED_URL: &str = "https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js";
 const GOOGLE_CDN_PAYLOAD_URL: &str =
-    "https://ajax.googleapis.com/ajax/libs/webfont/1.6.26/webfont.js";
+    "https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js";
+const GOOGLE_CDN_SUSTAINED_URL: &str =
+    "https://ajax.googleapis.com/ajax/libs/angularjs/1.8.2/angular.min.js";
 const RESCUE_204_URL: &str = "https://www.gstatic.com/generate_204";
 
 static HARVEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -2588,12 +2590,12 @@ pub async fn select_best_server(
                 &core_lib,
                 &fast_batch,
                 &net,
-                CF_PAYLOAD_URL,
-                CF_SUSTAINED_URL,
+                GOOGLE_CDN_PAYLOAD_URL,
+                GOOGLE_CDN_SUSTAINED_URL,
                 SUSTAINED_STREAM_BYTES,
                 bind_if,
                 3,
-                850,
+                700,
                 false,
                 4200,
             )
@@ -2617,9 +2619,9 @@ pub async fn select_best_server(
     let mut wave1_failed_pool: Vec<CandidatePotential> = Vec::new();
     let mut reserve_winners: Vec<VerifiedCandidate> = Vec::new();
     let waves = [
-        ("speed_test_wave_1", CF_PAYLOAD_URL),
+        ("speed_test_wave_1", GOOGLE_CDN_PAYLOAD_URL),
         ("speed_test_wave_2", JSDELIVR_PAYLOAD_URL),
-        ("speed_test_wave_3", GOOGLE_CDN_PAYLOAD_URL),
+        ("speed_test_wave_3", CF_PAYLOAD_URL),
     ];
 
     for (stage_name, payload_url) in &waves {
@@ -2663,7 +2665,7 @@ pub async fn select_best_server(
         let sust_url = if *payload_url == JSDELIVR_PAYLOAD_URL {
             JSDELIVR_SUSTAINED_URL
         } else if *payload_url == GOOGLE_CDN_PAYLOAD_URL {
-            JSDELIVR_SUSTAINED_URL
+            GOOGLE_CDN_SUSTAINED_URL
         } else {
             CF_SUSTAINED_URL
         };
@@ -2676,8 +2678,8 @@ pub async fn select_best_server(
             SUSTAINED_STREAM_BYTES,
             bind_if,
             6,
-            1800,
-            *payload_url != CF_PAYLOAD_URL,
+            1000,
+            *payload_url != GOOGLE_CDN_PAYLOAD_URL,
             STAGE3_TIMEOUT_MS,
         )
         .await;
@@ -2704,7 +2706,8 @@ pub async fn select_best_server(
                     .unwrap_or(0);
                 let satisfied = (!reserve_winners.is_empty()
                     && best_bps >= FAST_ENOUGH_FINALIST_WIRE_BPS)
-                    || (best_bps >= MIN_SATISFICING_WIRE_BPS && reserve_winners.len() >= 2);
+                    || (best_bps >= MIN_SATISFICING_WIRE_BPS && reserve_winners.len() >= 2)
+                    || (best_bps >= 128_000 && !reserve_winners.is_empty());
                 if satisfied {
                     reserve_winners.sort_by(|a, b| {
                         b.score

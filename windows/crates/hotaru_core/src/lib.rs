@@ -11,6 +11,7 @@ pub mod ipc;
 pub mod network;
 pub mod proxy_win;
 pub mod smart_engine;
+pub mod speedtest;
 pub mod storage;
 pub mod telemetry;
 pub mod tun_win;

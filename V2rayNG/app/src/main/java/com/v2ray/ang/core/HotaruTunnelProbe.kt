@@ -82,14 +82,14 @@ internal object HotaruTunnelProbe {
         return Response()
     }
 
-    suspend fun throughput(port: Int): Response = withTimeoutOrNull(18_000L) {
+    suspend fun throughput(port: Int): Response = withTimeoutOrNull(15_000L) {
         var last = Response()
         for (url in listOf(
+            "https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js",
             "https://speed.cloudflare.com/__down?bytes=$WATCHDOG_THROUGHPUT_BYTES",
             "https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js",
-            "https://ajax.googleapis.com/ajax/libs/webfont/1.6.26/webfont.js",
         )) {
-            last = request(port, url, WATCHDOG_THROUGHPUT_BYTES, payload = true, timeoutMs = 8_000L)
+            last = request(port, url, WATCHDOG_THROUGHPUT_BYTES, payload = true, timeoutMs = 4_500L)
             if (last.validPayload) return@withTimeoutOrNull last
         }
         last
@@ -97,28 +97,38 @@ internal object HotaruTunnelProbe {
 
     /**
      * Sustained 128 KiB download benchmark for Finalist speed ranking during Connect.
-     * Prioritizes exact-length Cloudflare 128 KiB endpoint before jsDelivr fallback (skipping
-     * fallback immediately if URL #1 already opened HTTP 200 and stalled mid-transfer).
+     * Prioritizes exact-length Cloudflare 128 KiB endpoint before Google CDN & jsDelivr fallbacks
+     * (skipping fallback immediately if URL #1 already opened HTTP 200 and stalled mid-transfer).
      */
     suspend fun throughputSustained(port: Int, targetBytes: Int = SUSTAINED_THROUGHPUT_BYTES): Response =
-        withTimeoutOrNull(7_500L) {
+        withTimeoutOrNull(11_000L) {
             val primary = request(
                 port,
                 "https://speed.cloudflare.com/__down?bytes=$targetBytes",
                 targetBytes,
                 payload = true,
-                timeoutMs = 5_000L,
+                timeoutMs = 4_000L,
             )
             if (primary.validPayload) return@withTimeoutOrNull primary
             if (primary.code in listOf(200, 206) && !primary.restricted) {
                 return@withTimeoutOrNull primary
+            }
+            val googleFallback = request(
+                port,
+                "https://ajax.googleapis.com/ajax/libs/angularjs/1.8.2/angular.min.js",
+                targetBytes,
+                payload = true,
+                timeoutMs = 4_200L,
+            )
+            if (googleFallback.validPayload || (googleFallback.code in listOf(200, 206) && !googleFallback.restricted)) {
+                return@withTimeoutOrNull googleFallback
             }
             request(
                 port,
                 "https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js",
                 targetBytes,
                 payload = true,
-                timeoutMs = 5_000L,
+                timeoutMs = 4_200L,
             )
         } ?: Response()
 
@@ -133,6 +143,7 @@ internal object HotaruTunnelProbe {
         targetBytes: Int = SUSTAINED_THROUGHPUT_BYTES,
     ): Response = withTimeoutOrNull(6_000L) {
         val reuseUrl = when (session?.host) {
+            "ajax.googleapis.com" -> "https://ajax.googleapis.com/ajax/libs/angularjs/1.8.2/angular.min.js"
             "speed.cloudflare.com" -> "https://speed.cloudflare.com/__down?bytes=$targetBytes"
             "cdn.jsdelivr.net" -> "https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"
             else -> null
@@ -165,6 +176,11 @@ internal object HotaruTunnelProbe {
         }
         throughputSustained(port, targetBytes)
     } ?: Response()
+
+    suspend fun youtubeReachable(port: Int, timeoutMs: Long = 3800L): Boolean {
+        val yt = request(port, "https://www.youtube.com/generate_204", 0, payload = false, timeoutMs = timeoutMs)
+        return yt.code == 204 || yt.code == 200
+    }
 
     suspend fun search(port: Int): Response = request(
         port, "https://www.google.com/search?q=weather", 16_384, payload = false, timeoutMs = 6000L
@@ -214,7 +230,7 @@ internal object HotaruTunnelProbe {
                 rawSocketRef.set(rawSocket)
                 activeCloseableRef.set(rawSocket)
                 val connectTimeout = if (timeoutMs >= 4000L) minOf(timeoutMs.toInt(), 4500) else timeoutMs.toInt().coerceAtLeast(500)
-                val socketTimeout = minOf(timeoutMs.toInt(), 6000)
+                val socketTimeout = timeoutMs.toInt().coerceIn(4000, 9000)
                 rawSocket.soTimeout = socketTimeout
                 rawSocket.connect(InetSocketAddress("127.0.0.1", port), connectTimeout)
                 val inStream: InputStream = rawSocket.getInputStream()

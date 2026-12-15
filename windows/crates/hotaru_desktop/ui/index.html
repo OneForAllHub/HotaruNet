@@ -105,6 +105,10 @@
             <span class="switch-ico" id="switchRouteIco">🔄</span>
             <span id="switchRouteText">Switch Route</span>
           </button>
+          <button class="speedtest-btn" id="btnSpeedtest" type="button">
+            <span>⚡</span>
+            <span id="speedtestBtnText">Speedtest</span>
+          </button>
         </div>
       </div>
 
@@ -339,6 +343,78 @@
       <div class="modal-footer-actions">
         <button class="text-btn" id="gamingCancelBtn" type="button" style="flex:0.38">Cancel</button>
         <button class="primary-btn amber-btn" id="gamingConfirmBtn" type="button" style="flex:0.62">Enable Gaming Mode</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-App Tunnel Speedtest Modal -->
+  <div class="modal-backdrop speedtest-backdrop hidden" id="speedtestModal">
+    <div class="speedtest-shell">
+      <div class="speedtest-header">
+        <div class="speedtest-title" id="speedtestTitle">LIVE TUNNEL SPEEDTEST</div>
+        <div class="active-method-pill hidden" id="speedtestMethodPill" dir="ltr">
+          <span class="method-bolt">⚡</span>
+          <span id="speedtestMethodVal">VLESS</span>
+        </div>
+      </div>
+
+      <div class="speedtest-ring-wrap">
+        <canvas id="speedtestCanvas" width="260" height="260"></canvas>
+        <div class="speedtest-center">
+          <span class="speedtest-phase-badge" id="speedtestPhaseBadge">PING</span>
+          <div class="speedtest-main-val" id="speedtestMainVal" dir="ltr">...</div>
+          <div class="speedtest-main-unit" id="speedtestMainUnit" dir="ltr">ms</div>
+        </div>
+      </div>
+
+      <div class="speedtest-wordmark" dir="ltr">
+        <span class="wordmark-line left"></span>
+        <span class="wordmark-text">HotaruNet</span>
+        <span class="wordmark-line right"></span>
+      </div>
+
+      <div class="speedtest-error hidden" id="speedtestError"></div>
+
+      <div class="speedtest-metrics-grid">
+        <div class="speedtest-metric-card ping">
+          <div class="st-metric-lbl" id="stPingLbl">PING</div>
+          <div class="st-metric-val-row" dir="ltr">
+            <span class="st-metric-val" id="stPingVal">—</span>
+            <span class="st-metric-unit">ms</span>
+          </div>
+        </div>
+        <div class="speedtest-metric-card down">
+          <div class="st-metric-lbl" id="stDownLbl">DOWNLOAD</div>
+          <div class="st-metric-val-row" dir="ltr">
+            <span class="st-metric-val" id="stDownVal">—</span>
+            <span class="st-metric-unit">Mbps</span>
+          </div>
+        </div>
+        <div class="speedtest-metric-card up">
+          <div class="st-metric-lbl" id="stUpLbl">UPLOAD</div>
+          <div class="st-metric-val-row" dir="ltr">
+            <span class="st-metric-val" id="stUpVal">—</span>
+            <span class="st-metric-unit">Mbps</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="speedtest-actions">
+        <button class="outline-btn" id="speedtestCloseBtn" type="button" style="flex:1">Close</button>
+        <button class="primary-btn cyan-btn" id="speedtestRetryBtn" type="button" style="flex:1">Run Again</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Speedtest Disconnected Prompt Modal -->
+  <div class="modal-backdrop hidden" id="speedtestPromptModal">
+    <div class="modal-card modal-cyan">
+      <div class="modal-icon-circle">⚡</div>
+      <div class="modal-center-title" id="stPromptTitle">Tunnel Speedtest</div>
+      <div class="modal-muted" id="stPromptBody">Please connect to HotaruNet first so the speedtest measures your active tunnel configuration.</div>
+      <div class="modal-footer-actions">
+        <button class="text-btn" id="stPromptCloseBtn" type="button" style="flex:0.45">Close</button>
+        <button class="primary-btn cyan-btn" id="stPromptConnectBtn" type="button" style="flex:0.55">Connect</button>
       </div>
     </div>
   </div>
