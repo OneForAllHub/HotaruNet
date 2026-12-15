@@ -92,16 +92,55 @@ object HotaruSmartEngine {
 
     private fun profileFingerprint(guid: String): String? = MmkvManager.decodeServerConfig(guid)?.let(::configIdentity)
 
+    internal fun stablePhysicalNetworkToken(
+        transport: String,
+        iface: String,
+        dnsServers: List<String>,
+        domain: String?,
+    ): String {
+        val cleanDns = dnsServers.map { it.trim() }.filter { it.isNotEmpty() }.sorted().take(3).joinToString(",")
+        val cleanDom = domain.orEmpty().trim().lowercase()
+        val cleanIface = iface.trim().lowercase()
+        if (cleanIface.isEmpty() && cleanDns.isEmpty() && cleanDom.isEmpty()) return ""
+        return "$transport|$cleanIface|$cleanDns|$cleanDom"
+    }
+
     private fun evidenceNetwork(context: Context): String {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return ""
-        val active = cm.activeNetwork ?: return ""
-        val caps = cm.getNetworkCapabilities(active) ?: return ""
-        val network = if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-            MmkvManager.decodeSettingsString(KEY_UNDERLYING_NETWORK).orEmpty()
-        } else active.toString()
+        val active = cm.activeNetwork
+        val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+        val physicalNet = when {
+            active != null && activeCaps != null && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> active
+            else -> cm.allNetworks.firstOrNull { net ->
+                val c = cm.getNetworkCapabilities(net) ?: return@firstOrNull false
+                !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                    c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }
+        }
+        val physCaps = physicalNet?.let { cm.getNetworkCapabilities(it) }
+        val transport = when {
+            physCaps == null -> "OTHER"
+            physCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
+            physCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ETHERNET"
+            physCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELLULAR"
+            else -> "OTHER"
+        }
+        val lp = physicalNet?.let { runCatching { cm.getLinkProperties(it) }.getOrNull() }
+        val stableToken = if (lp != null) {
+            stablePhysicalNetworkToken(
+                transport = transport,
+                iface = lp.interfaceName.orEmpty(),
+                dnsServers = lp.dnsServers.mapNotNull { it.hostAddress },
+                domain = lp.domains,
+            )
+        } else ""
+        val network = when {
+            stableToken.isNotEmpty() -> stableToken
+            activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true ->
+                MmkvManager.decodeSettingsString(KEY_UNDERLYING_NETWORK).orEmpty()
+            else -> active?.toString().orEmpty()
+        }
         if (network.isEmpty()) return ""
-        // Include the available operator without storing it in clear text. The Android
-        // network handle distinguishes Wi-Fi, cellular and individual connections.
         val operator = runCatching {
             (context.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager)
                 ?.networkOperator.orEmpty()
@@ -272,7 +311,7 @@ object HotaruSmartEngine {
     private const val STAGE1_TOP_CANDIDATES = 450
     private const val STAGE2_CONCURRENCY = 24
     private const val STAGE2_TIMEOUT_MS = 4500L
-    private const val STAGE3_TIMEOUT_MS = 5500L
+    private const val STAGE3_TIMEOUT_MS = 7500L
     private const val STAGE3_RESCUE_TIMEOUT_MS = 4500L
     private const val STAGE3_CANDIDATES = 20
     private const val STAGE3_PROBE_CONCURRENCY = 8
@@ -288,10 +327,10 @@ object HotaruSmartEngine {
     private const val STAGE3_GOOGLE_CDN_PAYLOAD_URL = "https://ajax.googleapis.com/ajax/libs/webfont/1.6.26/webfont.js"
     private const val PAYLOAD_PROBE_BYTES = 32_768
     private const val BLACKLIST_TTL_MS = 3 * 60_000L
-    private const val MIN_SATISFICING_WIRE_BPS = 80_000L
-    private const val FAST_ENOUGH_FINALIST_WIRE_BPS = 150_000L
+    private const val MIN_SATISFICING_WIRE_BPS = 256_000L
+    private const val FAST_ENOUGH_FINALIST_WIRE_BPS = 512_000L
     private const val FAST_PATH_MAX_CANDIDATES = 6
-    private const val FAST_PATH_MIN_WIRE_BPS = 96_000L
+    private const val FAST_PATH_MIN_WIRE_BPS = 256_000L
     private const val HOT_BACKUP_MAX = 3
     private const val HOT_BACKUP_TTL_MS = 120_000L
     private const val PREWARM_COOLDOWN_MS = 2 * 60_000L
@@ -484,7 +523,7 @@ object HotaruSmartEngine {
         }
     }
     private const val GAMING_SHORTLIST_CANDIDATES = 16
-    private const val GAMING_FINALIST_COUNT = 3
+    private const val GAMING_FINALIST_COUNT = 4
     private const val GAMING_PING_WINDOW_MS = 10_000L
     private const val GAMING_PING_TICK_MS = 500L
     private const val GAMING_PING_TIMEOUT_MS = 4_000L
@@ -635,6 +674,7 @@ object HotaruSmartEngine {
         val tier: TransportTier,
         val finalScore: Long,
         val wireBps: Long = 0L,
+        val youtubeOk: Boolean = true,
     )
 
     private data class Stage1Candidate(
@@ -1920,7 +1960,11 @@ object HotaruSmartEngine {
         val root = baseRoot?.deepCopy() ?: return null
         if (portsByGuid.isEmpty()) return null
         val dnsObj = com.google.gson.JsonObject().apply {
-            add("servers", com.google.gson.JsonArray().apply { add("localhost") })
+            add("servers", com.google.gson.JsonArray().apply {
+                add("localhost")
+                add("1.1.1.1")
+                add("8.8.8.8")
+            })
             if (mergedHosts.size() > 0) {
                 add("hosts", mergedHosts)
             }
@@ -2334,15 +2378,15 @@ object HotaruSmartEngine {
         val p90Ping = sorted[((sorted.size - 1) * 0.90).toInt()]
         val spikeSpread = (p90Ping - sorted[(sorted.size * 0.15).toInt()]).coerceAtLeast(0L).toDouble()
 
-        val rawPercent = 100.0 - (lossRatio * 150.0) - (jitter * 0.45) - (spikeSpread * 0.12)
+        val maxSpike = (maxPing - minPing).coerceAtLeast(0L).toDouble()
+
+        val rawPercent = 100.0 - (lossRatio * 250.0) - (jitter * 0.50) - (spikeSpread * 0.15) - (maxSpike * 0.05)
         val stabilityPercent = kotlin.math.round(rawPercent).toInt().coerceIn(0, 100)
 
-        // Prioritize TRUE lowest ping on the user's ISP while penalizing real jitter & packet loss:
-        // Blend median + average RTT so a single OS/Wi-Fi blip does not let a 170ms node beat an 80ms node,
-        // while sustained jitter or packet loss still disqualifies unstable routes.
+        // Prioritize TRUE lowest ping on the user's ISP while heavily penalizing packet loss, jitter & lag spikes:
         val blendedRtt = (medianPing * 0.45) + (avgPing * 0.55)
         val excessJitterPenalty = (jitter - 20.0).coerceAtLeast(0.0) * 1.4
-        val effectiveGamingCost = blendedRtt + (jitter * 1.7) + excessJitterPenalty + (spikeSpread * 0.35) + (lossRatio * 2500.0)
+        val effectiveGamingCost = blendedRtt + (jitter * 2.0) + excessJitterPenalty + (spikeSpread * 0.50) + (maxSpike * 0.15) + (lossRatio * 6000.0)
         val stabilityScore = (200_000.0 - effectiveGamingCost * 100.0).toLong()
         return GamingStabilityMetrics(
             sent = sent,
@@ -2770,8 +2814,10 @@ object HotaruSmartEngine {
             return null
         }
 
-        val rankedGamingWinners = if (evaluated.isNotEmpty()) {
-            val orderedFinalists = evaluated
+        val lowLossEvaluated = evaluated.filter { it.metrics.received >= 5 && it.metrics.lossRatio <= 0.10 }
+        val gamingFinalPool = if (lowLossEvaluated.isNotEmpty()) lowLossEvaluated else evaluated
+        val rankedGamingWinners = if (gamingFinalPool.isNotEmpty()) {
+            val orderedFinalists = gamingFinalPool
                 .sortedWith(
                     compareByDescending<GamingEvaluatedCandidate> { it.adjustedScore }
                         .thenBy { it.metrics.avgPingMs }
@@ -2956,7 +3002,7 @@ object HotaruSmartEngine {
                     val candidates = selectPrewarmCandidateBatch(
                         ranked = tcpRanked,
                         attempted = attempted,
-                        targetSize = 20,
+                        targetSize = 14,
                     )
                     if (candidates.isEmpty()) break
                     candidates.forEach { attempted.add(it.guid) }
@@ -3307,9 +3353,10 @@ object HotaruSmartEngine {
         )
     }
 
-    private fun sortReserveWinnersBySpeed(candidates: List<VerifiedCandidate>): List<VerifiedCandidate> =
+    internal fun sortReserveWinnersBySpeed(candidates: List<VerifiedCandidate>): List<VerifiedCandidate> =
         candidates.sortedWith(
-            compareByDescending<VerifiedCandidate> { it.finalScore }
+            compareByDescending<VerifiedCandidate> { it.youtubeOk }
+                .thenByDescending { it.finalScore }
                 .thenByDescending { it.wireBps }
                 .thenBy { it.delayMs }
         )
@@ -3376,7 +3423,11 @@ object HotaruSmartEngine {
                 recordLatency(appContext, vc.guid, conn.elapsedMs, scanNetwork)
                 return vc.copy(delayMs = conn.elapsedMs)
             }
-            val tp = HotaruTunnelProbe.throughputSustained(port)
+            val (tp, ytOk) = coroutineScope {
+                val tpDef = async { HotaruTunnelProbe.throughputSustained(port) }
+                val ytDef = async { HotaruTunnelProbe.youtubeReachable(port, timeoutMs = 3500L) }
+                tpDef.await() to ytDef.await()
+            }
             if (HotaruHealthPolicy.isPostConnectStalled(tp.validPayload, tp.bytes)) return null
             val wireBps = HotaruHealthPolicy.bytesPerSecond(tp.bytes, tp.wireElapsedMs.coerceAtLeast(10L))
             val totalBps = HotaruHealthPolicy.bytesPerSecond(tp.bytes, tp.elapsedMs)
@@ -3397,9 +3448,11 @@ object HotaruSmartEngine {
             )
             Log.i(
                 LOG_TAG,
-                "Finalist128K: guid=${vc.guid.take(8)} wire=${wireBps / 1024L}KB/s total=${totalBps / 1024L}KB/s ping=${pingMs}ms remarks='${vc.profile.remarks}'"
+                "Finalist128K: guid=${vc.guid.take(8)} wire=${wireBps / 1024L}KB/s total=${totalBps / 1024L}KB/s ping=${pingMs}ms yt=$ytOk remarks='${vc.profile.remarks}'"
             )
-            return scoreVerifiedCandidate(cp, pingMs, tp.bytes, effectiveBps)
+            val scored = scoreVerifiedCandidate(cp, pingMs, tp.bytes, effectiveBps)
+            val ytBonus = if (ytOk) 15_000L else -15_000L
+            return scored.copy(finalScore = scored.finalScore + ytBonus, youtubeOk = ytOk)
         }
 
         try {
@@ -3427,10 +3480,10 @@ object HotaruSmartEngine {
                     var graceAt = 0L
                     while (rem > 0) {
                         val waitMs = if (graceAt > 0L) {
-                            val target = if (verified.any { it.wireBps >= FAST_ENOUGH_FINALIST_WIRE_BPS }) 1200L else 1900L
+                            val target = if (verified.any { it.youtubeOk && it.wireBps >= FAST_ENOUGH_FINALIST_WIRE_BPS }) 2200L else 3000L
                             (target - (android.os.SystemClock.elapsedRealtime() - graceAt)).coerceAtLeast(1L)
                         } else {
-                            6200L
+                            8500L
                         }
                         val item = withTimeoutOrNull(waitMs) { chan.receive() } ?: break
                         rem--

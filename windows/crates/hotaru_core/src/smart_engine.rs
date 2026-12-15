@@ -31,13 +31,13 @@ const STAGE3_CANDIDATES: usize = 20;
 const STAGE3_PROBE_CONCURRENCY: usize = 8;
 const STAGE3_DEEP_CANDIDATES: usize = 32;
 const STAGE3_RESCUE_CANDIDATES: usize = 16;
-const STAGE3_TIMEOUT_MS: i32 = 5500;
+const STAGE3_TIMEOUT_MS: i32 = 7500;
 const STAGE3_RESCUE_TIMEOUT_MS: i32 = 4500;
 const PROBE_BYTES: i32 = 32_768;
 const SHOOTOUT_PROBE_BYTES: i32 = 65_536;
 const SUSTAINED_STREAM_BYTES: i32 = 65_536;
 const FAST_PATH_MAX_CANDIDATES: usize = 6;
-const FAST_PATH_MIN_WIRE_BPS: i64 = 96_000;
+const FAST_PATH_MIN_WIRE_BPS: i64 = 256_000;
 const WARM_CACHE_MAX: usize = 8;
 const WARM_CACHE_TTL_MS: i64 = 24 * 60 * 60_000;
 
@@ -119,8 +119,8 @@ pub fn match_warm_cache_guids(
 }
 const HOT_BACKUP_MAX: usize = 3;
 const HOT_BACKUP_TTL_MS: i64 = 120_000;
-const MIN_SATISFICING_WIRE_BPS: i64 = 80_000;
-const FAST_ENOUGH_FINALIST_WIRE_BPS: i64 = 150_000;
+const MIN_SATISFICING_WIRE_BPS: i64 = 256_000;
+const FAST_ENOUGH_FINALIST_WIRE_BPS: i64 = 512_000;
 
 const CF_PAYLOAD_URL: &str = "https://speed.cloudflare.com/__down?bytes=32768";
 const CF_SUSTAINED_URL: &str = "https://speed.cloudflare.com/__down?bytes=65536";
@@ -199,6 +199,7 @@ struct VerifiedCandidate {
     pure_rtt_ms: i64,
     speed_bps: i64,
     score: i64,
+    youtube_ok: bool,
 }
 
 pub fn now_ms() -> i64 {
@@ -584,6 +585,7 @@ fn score_verified_candidate(
         },
         speed_bps: bps,
         score,
+        youtube_ok: true,
     }
 }
 
@@ -1182,6 +1184,17 @@ async fn verify_finalists_shootout(
                     (res, passed) = check_url(second_url, fallback_bytes);
                 }
                 if passed {
+                    let yt_ok = if require_payload && !cancel_c.load(Ordering::Relaxed) {
+                        let yt_res = lib.probe_outbound(
+                            cfg.clone(),
+                            "https://www.youtube.com/generate_204",
+                            0,
+                            3800,
+                        );
+                        yt_res.ok && yt_res.elapsed_ms > 0
+                    } else {
+                        true
+                    };
                     let cand = CandidatePotential {
                         profile: vc.profile.clone(),
                         prebench_kbps: extract_prebench_kbps(&vc.profile.remarks),
@@ -1203,12 +1216,14 @@ async fn verify_finalists_shootout(
                             Some((cand.tier, re_scored.speed_bps, fast)),
                         );
                     }
+                    let yt_bonus = if yt_ok { 15_000 } else { -15_000 };
                     // Blend primary + shootout evidence so sustained dual-CDN throughput dominates.
                     Some(VerifiedCandidate {
                         delay_ms: ((vc.delay_ms + re_scored.delay_ms) / 2).max(1),
                         pure_rtt_ms: re_scored.pure_rtt_ms.min(vc.pure_rtt_ms.max(1)),
                         speed_bps: (vc.speed_bps + re_scored.speed_bps) / 2,
-                        score: (vc.score + re_scored.score) / 2,
+                        score: ((vc.score + re_scored.score) / 2) + yt_bonus,
+                        youtube_ok: yt_ok,
                         ..re_scored
                     })
                 } else {
@@ -1267,8 +1282,9 @@ async fn verify_finalists_shootout(
     }
 
     survivors.sort_by(|a, b| {
-        b.score
-            .cmp(&a.score)
+        b.youtube_ok
+            .cmp(&a.youtube_ok)
+            .then_with(|| b.score.cmp(&a.score))
             .then_with(|| b.speed_bps.cmp(&a.speed_bps))
             .then_with(|| a.delay_ms.cmp(&b.delay_ms))
     });
@@ -1963,15 +1979,17 @@ pub fn evaluate_gaming_stability(rtts: &[i64], total_sent: usize) -> GamingStabi
     let p90_ping = sorted[p90_idx.min(sorted.len() - 1)];
     let spike_spread = (p90_ping - sorted[p15_idx.min(sorted.len() - 1)]).max(0) as f64;
 
-    let raw_pct = 100.0 - (loss_ratio * 150.0) - (jitter * 0.45) - (spike_spread * 0.12);
+    let max_spike = (max_ping - min_ping).max(0) as f64;
+    let raw_pct = 100.0 - (loss_ratio * 250.0) - (jitter * 0.50) - (spike_spread * 0.15) - (max_spike * 0.05);
     let stability_percent = (raw_pct.round() as i32).clamp(0, 100);
     let blended_rtt = (median_ping * 0.45) + (avg_ping * 0.55);
     let excess_jitter = (jitter - 20.0).max(0.0) * 1.4;
     let effective_cost = blended_rtt
-        + (jitter * 1.7)
+        + (jitter * 2.0)
         + excess_jitter
-        + (spike_spread * 0.35)
-        + (loss_ratio * 2500.0);
+        + (spike_spread * 0.50)
+        + (max_spike * 0.15)
+        + (loss_ratio * 6000.0);
     let stability_score = (200_000.0 - effective_cost * 100.0) as i64;
 
     GamingStabilityMetrics {
@@ -2319,7 +2337,7 @@ async fn select_best_server_for_gaming(
                 verified_pool.push(wv);
             }
         }
-        if verified_pool.len() >= 3 {
+        if verified_pool.len() >= 4 {
             break;
         }
     }
@@ -2357,19 +2375,19 @@ async fn select_best_server_for_gaming(
 
     pure_pool.sort_by_key(|v| v.pure_rtt_ms - gaming_transport_tie_break_ms(&v.profile));
     let mut seen_hosts = HashSet::new();
-    let mut shortlist = Vec::with_capacity(3);
+    let mut shortlist = Vec::with_capacity(4);
     for v in &pure_pool {
         let h = v.profile.server.trim().to_ascii_lowercase();
-        if !h.is_empty() && !seen_hosts.insert(h) && pure_pool.len() > 3 {
+        if !h.is_empty() && !seen_hosts.insert(h) && pure_pool.len() > 4 {
             continue;
         }
         shortlist.push(v.clone());
-        if shortlist.len() >= 3 {
+        if shortlist.len() >= 4 {
             break;
         }
     }
     if shortlist.is_empty() {
-        shortlist.extend(pure_pool.iter().take(3).cloned());
+        shortlist.extend(pure_pool.iter().take(4).cloned());
     }
 
     let mut evaluated: Vec<(VerifiedCandidate, GamingStabilityMetrics)> = Vec::new();
@@ -2396,14 +2414,20 @@ async fn select_best_server_for_gaming(
         }
     }
 
-    let final_ranked: Vec<VerifiedCandidate> = if !evaluated.is_empty() {
-        evaluated.sort_by(|a, b| {
+    let low_loss: Vec<(VerifiedCandidate, GamingStabilityMetrics)> = evaluated
+        .iter()
+        .filter(|(_, m)| m.received >= 5 && m.loss_ratio <= 0.10)
+        .cloned()
+        .collect();
+    let mut final_pool = if !low_loss.is_empty() { low_loss } else { evaluated };
+    let final_ranked: Vec<VerifiedCandidate> = if !final_pool.is_empty() {
+        final_pool.sort_by(|a, b| {
             b.1.stability_score
                 .cmp(&a.1.stability_score)
                 .then_with(|| a.1.avg_ping_ms.cmp(&b.1.avg_ping_ms))
         });
-        let chosen: HashSet<String> = evaluated.iter().map(|x| x.0.profile.guid.clone()).collect();
-        let mut out: Vec<VerifiedCandidate> = evaluated.into_iter().map(|x| x.0).collect();
+        let chosen: HashSet<String> = final_pool.iter().map(|x| x.0.profile.guid.clone()).collect();
+        let mut out: Vec<VerifiedCandidate> = final_pool.into_iter().map(|x| x.0).collect();
         for rest in pure_pool {
             if !chosen.contains(&rest.profile.guid) {
                 out.push(rest);
@@ -3166,6 +3190,7 @@ mod tests {
             pure_rtt_ms: 90,
             speed_bps: 1_200_000,
             score: 120_000,
+            youtube_ok: true,
         };
         upsert_warm_winners(&mut warm, &[cand], "net-x", now);
         assert_eq!(warm.len(), 1);
@@ -3182,5 +3207,55 @@ mod tests {
         // Expired entries (>24h) must not be returned
         let expired = match_warm_cache_guids(&warm, &[], "net-x", &bl, now + WARM_CACHE_TTL_MS + 1);
         assert!(expired.is_empty());
+    }
+
+    #[test]
+    fn gaming_stability_prefers_zero_loss_stable_node_over_lossy_spiky_node() {
+        let stable_rtts: Vec<i64> = (0..20).map(|i| if i % 2 == 0 { 92 } else { 95 }).collect();
+        let lossy_spiky_rtts = vec![70, 72, 380, 75, 71, 420, 74, 73, 70, 350, 71, 72, 73, 74, 70, 72];
+        let stable = evaluate_gaming_stability(&stable_rtts, 20);
+        let lossy = evaluate_gaming_stability(&lossy_spiky_rtts, 20);
+
+        assert_eq!(stable.loss_ratio, 0.0);
+        assert!(stable.stability_percent >= 95);
+        assert!(lossy.loss_ratio >= 0.19);
+        assert!(
+            stable.stability_score > lossy.stability_score,
+            "zero-loss stable node must beat 20%-loss spiky node"
+        );
+    }
+
+    #[test]
+    fn shootout_sort_prefers_youtube_reachable_over_faster_youtube_blocked() {
+        let mut blocked = create_direct_dpi_profile();
+        blocked.guid = "blocked-fast".to_string();
+        let mut yt_ok = create_direct_dpi_profile();
+        yt_ok.guid = "yt-ok".to_string();
+        let mut survivors = vec![
+            VerifiedCandidate {
+                profile: blocked,
+                delay_ms: 80,
+                pure_rtt_ms: 80,
+                speed_bps: 4_000_000,
+                score: 65_000,
+                youtube_ok: false,
+            },
+            VerifiedCandidate {
+                profile: yt_ok,
+                delay_ms: 110,
+                pure_rtt_ms: 110,
+                speed_bps: 1_000_000,
+                score: 25_000,
+                youtube_ok: true,
+            },
+        ];
+        survivors.sort_by(|a, b| {
+            b.youtube_ok
+                .cmp(&a.youtube_ok)
+                .then_with(|| b.score.cmp(&a.score))
+                .then_with(|| b.speed_bps.cmp(&a.speed_bps))
+                .then_with(|| a.delay_ms.cmp(&b.delay_ms))
+        });
+        assert_eq!(survivors[0].profile.guid, "yt-ok");
     }
 }

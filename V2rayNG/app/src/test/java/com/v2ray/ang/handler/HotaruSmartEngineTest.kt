@@ -113,6 +113,18 @@ class HotaruSmartEngineTest {
     }
 
     @Test
+    fun `scoreVerifiedCandidate favors lower latency when throughput is comparable`() {
+        val lowLatencyProfile = ProfileItem(configType = EConfigType.VLESS, server = "198.51.100.21", serverPort = "443", remarks = "🇩🇪 Germany 1500KB/s")
+        val highLatencyProfile = ProfileItem(configType = EConfigType.VLESS, server = "198.51.100.22", serverPort = "443", remarks = "🇺🇸 USA 2000KB/s")
+        val candLowLatency = HotaruSmartEngine.CandidatePotential("de", lowLatencyProfile, 1500L, false, HotaruSmartEngine.TransportTier.REALITY_VISION, 443, "198.51.100.0/24", 1000L)
+        val candHighLatency = HotaruSmartEngine.CandidatePotential("us", highLatencyProfile, 2000L, false, HotaruSmartEngine.TransportTier.REALITY_VISION, 443, "198.51.100.0/24", 1000L)
+
+        val lowLatencyVerified = HotaruSmartEngine.scoreVerifiedCandidate(candLowLatency, delay = 110L, bytes = 32_768, wireBpsOverride = 135_000L)
+        val highLatencyVerified = HotaruSmartEngine.scoreVerifiedCandidate(candHighLatency, delay = 470L, bytes = 32_768, wireBpsOverride = 135_000L)
+        assertTrue(lowLatencyVerified.finalScore > highLatencyVerified.finalScore)
+    }
+
+    @Test
     fun `classifyTransportTier maps protocols and shields correctly`() {
         val directDpi = ProfileItem(configType = EConfigType.CUSTOM_OUTBOUND, remarks = "HotaruNet #000 | ⚡ Direct DPI Shield | Zapret Zero-Hop")
         assertEquals(HotaruSmartEngine.TransportTier.DIRECT_DPI_SHIELD, HotaruSmartEngine.classifyTransportTier(directDpi))
@@ -767,5 +779,63 @@ class HotaruSmartEngineTest {
             assertFalse(res.validPayload, "truncated 10KB/32KB response must not be accepted as validPayload")
         }
         serverThread.join(2000)
+    }
+
+    @Test
+    fun `stablePhysicalNetworkToken normalizes DNS order and case without volatile NetId`() {
+        val tok1 = HotaruSmartEngine.stablePhysicalNetworkToken(
+            transport = "WIFI",
+            iface = "wlan0",
+            dnsServers = listOf("8.8.8.8", "192.168.1.1"),
+            domain = "Home",
+        )
+        val tok2 = HotaruSmartEngine.stablePhysicalNetworkToken(
+            transport = "WIFI",
+            iface = "WLAN0",
+            dnsServers = listOf("192.168.1.1", "8.8.8.8"),
+            domain = "home",
+        )
+        assertEquals(tok1, tok2)
+        assertEquals("WIFI|wlan0|192.168.1.1,8.8.8.8|home", tok1)
+        assertEquals("", HotaruSmartEngine.stablePhysicalNetworkToken("WIFI", "", emptyList(), null))
+    }
+
+    @Test
+    fun `evaluateGamingStability prefers zero-loss stable node over lower-ping lossy spiky node`() {
+        val stableRtts = List(20) { if (it % 2 == 0) 92L else 95L }
+        val lossySpikyRtts = listOf(70L, 72L, 380L, 75L, 71L, 420L, 74L, 73L, 70L, 350L, 71L, 72L, 73L, 74L, 70L, 72L)
+        val stable = HotaruSmartEngine.evaluateGamingStability(stableRtts, totalSent = 20)
+        val lossy = HotaruSmartEngine.evaluateGamingStability(lossySpikyRtts, totalSent = 20)
+
+        assertEquals(0.0, stable.lossRatio)
+        assertTrue(stable.stabilityPercent >= 95)
+        assertTrue(lossy.lossRatio >= 0.19)
+        assertTrue(stable.stabilityScore > lossy.stabilityScore, "zero-loss stable node must beat 20%-loss spiky node")
+    }
+
+    @Test
+    fun `sortReserveWinnersBySpeed ranks YouTube-reachable node ahead of faster YouTube-blocked node`() {
+        val blockedFast = HotaruSmartEngine.VerifiedCandidate(
+            guid = "blocked-fast",
+            profile = ProfileItem.create(EConfigType.VLESS).apply { remarks = "fast-yt-blocked" },
+            delayMs = 80L,
+            prebenchKbps = 5000L,
+            tier = HotaruSmartEngine.TransportTier.REALITY_VISION,
+            finalScore = 65_000L,
+            wireBps = 4_000_000L,
+            youtubeOk = false,
+        )
+        val ytReachable = HotaruSmartEngine.VerifiedCandidate(
+            guid = "yt-ok",
+            profile = ProfileItem.create(EConfigType.VLESS).apply { remarks = "yt-ok" },
+            delayMs = 110L,
+            prebenchKbps = 1500L,
+            tier = HotaruSmartEngine.TransportTier.REALITY_VISION,
+            finalScore = 25_000L,
+            wireBps = 1_000_000L,
+            youtubeOk = true,
+        )
+        val sorted = HotaruSmartEngine.sortReserveWinnersBySpeed(listOf(blockedFast, ytReachable))
+        assertEquals("yt-ok", sorted.first().guid)
     }
 }
