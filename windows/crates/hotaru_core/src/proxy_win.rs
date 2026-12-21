@@ -250,29 +250,88 @@ mod win_proxy {
         Ok((1, server, None))
     }
 
-    pub fn apply_proxy(enable: u32, server: Option<&str>, _bypass: Option<&str>) -> Result<(), String> {
-        if Command::new("gsettings").arg("--version").output().is_err() {
-            return Err("Desktop system proxy requires gsettings (GNOME/GTK); use No Proxy mode instead".to_string());
+    fn set_gsettings(args: &[&str]) -> Result<(), String> {
+        let out = Command::new("gsettings")
+            .args(args)
+            .output()
+            .map_err(|e| format!("Desktop system proxy requires gsettings (GNOME/GTK): {e}. Use No Proxy mode instead"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(format!(
+                "gsettings failed ({}): {} — use No Proxy mode instead",
+                args.join(" "),
+                if err.is_empty() { "unknown error".to_string() } else { err }
+            ));
         }
+        Ok(())
+    }
+
+    fn run_kde_kwrite(args: &[&str]) -> bool {
+        for bin in ["kwriteconfig6", "kwriteconfig5"] {
+            if let Ok(out) = Command::new(bin).args(args).output() {
+                if out.status.success() {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn apply_kde_proxy(enable: u32, host: &str, port: &str) -> bool {
         if enable == 0 {
-            let _ = run_gsettings(&["set", "org.gnome.system.proxy", "mode", "none"]);
+            return run_kde_kwrite(&["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "ProxyType", "0"]);
+        }
+        let ep = format!("http://{host}:{port}");
+        let ok1 = run_kde_kwrite(&["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "ProxyType", "1"]);
+        let ok2 = run_kde_kwrite(&["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "httpProxy", &ep]);
+        let ok3 = run_kde_kwrite(&["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "httpsProxy", &ep]);
+        let _ = run_kde_kwrite(&[
+            "--file", "kioslaverc", "--group", "Proxy Settings", "--key", "NoProxyFor",
+            "localhost,127.0.0.0/8,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+        ]);
+        ok1 && ok2 && ok3
+    }
+
+    pub fn apply_proxy(enable: u32, server: Option<&str>, _bypass: Option<&str>) -> Result<(), String> {
+        let has_gsettings = Command::new("gsettings").arg("--version").output().is_ok();
+        let mut applied_any = false;
+        if enable == 0 {
+            if has_gsettings {
+                let _ = set_gsettings(&["set", "org.gnome.system.proxy", "mode", "none"]);
+                applied_any = true;
+            }
+            if apply_kde_proxy(0, "", "") {
+                applied_any = true;
+            }
+            if !applied_any {
+                return Err("Desktop system proxy requires gsettings (GNOME) or kwriteconfig (KDE); use No Proxy mode instead".to_string());
+            }
             return Ok(());
         }
         let Some(ep) = server else {
             return Err("Missing proxy endpoint".to_string());
         };
         let (host, port) = ep.rsplit_once(':').unwrap_or(("127.0.0.1", "10809"));
-        let _ = run_gsettings(&["set", "org.gnome.system.proxy", "mode", "manual"]);
-        let _ = run_gsettings(&["set", "org.gnome.system.proxy.http", "host", host]);
-        let _ = run_gsettings(&["set", "org.gnome.system.proxy.http", "port", port]);
-        let _ = run_gsettings(&["set", "org.gnome.system.proxy.https", "host", host]);
-        let _ = run_gsettings(&["set", "org.gnome.system.proxy.https", "port", port]);
-        let _ = run_gsettings(&[
-            "set",
-            "org.gnome.system.proxy",
-            "ignore-hosts",
-            "['localhost', '127.0.0.0/8', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']",
-        ]);
+        if has_gsettings {
+            set_gsettings(&["set", "org.gnome.system.proxy", "mode", "manual"])?;
+            set_gsettings(&["set", "org.gnome.system.proxy.http", "host", host])?;
+            set_gsettings(&["set", "org.gnome.system.proxy.http", "port", port])?;
+            set_gsettings(&["set", "org.gnome.system.proxy.https", "host", host])?;
+            set_gsettings(&["set", "org.gnome.system.proxy.https", "port", port])?;
+            set_gsettings(&[
+                "set",
+                "org.gnome.system.proxy",
+                "ignore-hosts",
+                "['localhost', '127.0.0.0/8', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']",
+            ])?;
+            applied_any = true;
+        }
+        if apply_kde_proxy(1, host, port) {
+            applied_any = true;
+        }
+        if !applied_any {
+            return Err("Desktop system proxy requires gsettings (GNOME) or kwriteconfig (KDE); use No Proxy mode instead".to_string());
+        }
         Ok(())
     }
 }
