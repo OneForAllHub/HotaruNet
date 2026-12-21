@@ -295,7 +295,13 @@ func probePayloadWithClient(ctx context.Context, client *http.Client, targetURL 
 	buf := make([]byte, maxBytes)
 	totalRead := 0
 	var readErr error
+	// 3.5s mid-body stall guard: fail promptly if DPI cuts/freezes the stream mid-transfer
+	const stallTimeout = 3500 * time.Millisecond
+	stallTimer := time.AfterFunc(stallTimeout, func() {
+		_ = resp.Body.Close()
+	})
 	for totalRead < maxBytes {
+		stallTimer.Reset(stallTimeout)
 		n, rErr := resp.Body.Read(buf[totalRead:])
 		if n > 0 {
 			totalRead += n
@@ -305,6 +311,7 @@ func probePayloadWithClient(ctx context.Context, client *http.Client, targetURL 
 			break
 		}
 	}
+	stallTimer.Stop()
 
 	endTime := time.Now()
 	incompleteStream := (readErr != nil && readErr != io.EOF) ||
@@ -342,7 +349,7 @@ func probePayloadWithClient(ctx context.Context, client *http.Client, targetURL 
 
 	out.Bytes = totalRead
 	out.ElapsedMs = transferElapsed
-	out.ValidPayload = okStatus && !incompleteStream && totalRead >= 8192 && validType && !strings.HasPrefix(trimmedPrefix, "<") && !out.Restricted
+	out.ValidPayload = okStatus && !incompleteStream && totalRead >= maxBytes && validType && !strings.HasPrefix(trimmedPrefix, "<") && !out.Restricted
 	return out, nil
 }
 
