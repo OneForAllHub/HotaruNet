@@ -1,0 +1,53 @@
+name: Update Desktop Xray Core (Windows & Linux)
+
+on:
+  schedule:
+    # Check weekly on Mondays at 04:00 UTC
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-desktop-core:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'windows/go_core/go.mod'
+          cache-dependency-path: 'windows/go_core/go.sum'
+
+      - name: Update Xray-core & verify build/tests
+        id: go_update
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd windows/go_core
+          OLD_SUM=$(sha256sum go.mod go.sum | sha256sum | awk '{print $1}')
+          go get -u github.com/xtls/xray-core@latest
+          go mod tidy
+          go test ./...
+          CGO_ENABLED=1 go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o /tmp/libhotarucore.so .
+          rm -f /tmp/libhotarucore.so /tmp/libhotarucore.h
+          NEW_SUM=$(sha256sum go.mod go.sum | sha256sum | awk '{print $1}')
+          if [ "$NEW_SUM" != "$OLD_SUM" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit updated go.mod / go.sum
+        if: steps.go_update.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add windows/go_core/go.mod windows/go_core/go.sum
+          git commit -m "chore(desktop): auto-update Xray-core dependency"
+          git push
