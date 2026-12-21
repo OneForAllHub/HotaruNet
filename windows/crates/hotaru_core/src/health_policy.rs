@@ -1,14 +1,18 @@
-//! Exact port of `HotaruHealthPolicy.kt` for autonomous throughput monitoring and failover.
+//! Shared health and failover policy aligned with Android `HotaruHealthPolicy.kt`.
 
 use serde::{Deserialize, Serialize};
 
 pub const FAST_BYTES_PER_SECOND: i64 = 64_000;
-pub const MIN_PAYLOAD_BYTES: i32 = 8_192;
+pub const MIN_PAYLOAD_BYTES: i32 = 16_384;
+pub const SUSTAINED_PAYLOAD_BYTES: i32 = 65_536;
 pub const MEASUREMENT_TTL_MS: i64 = 5 * 60_000;
-pub const THROUGHPUT_INTERVAL_MS: u64 = 35_000;
+pub const THROUGHPUT_INTERVAL_MS: u64 = 30_000;
 pub const SWITCH_COOLDOWN_MS: i64 = 30_000;
 pub const DEAD_COOLDOWN_MS: i64 = 10_000;
-pub const SLOW_COOLDOWN_MS: i64 = 20_000;
+pub const SLOW_COOLDOWN_MS: i64 = 30_000;
+pub const FAILURES_TO_SWITCH: usize = 3;
+pub const SLOW_SAMPLES_TO_SWITCH: usize = 3;
+pub const SEARCH_INTERVAL_MS: i64 = 60 * 60_000;
 pub const MAX_SLOW_ROUTE_SWITCHES: usize = 3;
 pub const MAX_HISTORY_SAMPLES: usize = 5;
 const MIN_QUALIFICATION_SPAN_MS: i64 = 30_000;
@@ -37,6 +41,19 @@ pub fn bytes_per_second(bytes: i32, elapsed_ms: i64) -> i64 {
 
 pub fn is_fast(bytes: i32, elapsed_ms: i64) -> bool {
     bytes >= MIN_PAYLOAD_BYTES && elapsed_ms > 0 && bytes_per_second(bytes, elapsed_ms) >= FAST_BYTES_PER_SECOND
+}
+
+/// Sustained contiguous single-stream check (>= 64 KiB at >= 64 KB/s).
+/// Rejects nodes that burst 30-45 KiB and get cut mid-stream by DPI.
+pub fn is_sustained_stream_healthy(valid_payload: bool, bytes: i32, elapsed_ms: i64) -> bool {
+    valid_payload
+        && bytes >= SUSTAINED_PAYLOAD_BYTES
+        && elapsed_ms > 0
+        && bytes_per_second(bytes, elapsed_ms) >= FAST_BYTES_PER_SECOND
+}
+
+pub fn may_explore_slow_alternative(switches: usize) -> bool {
+    switches < MAX_SLOW_ROUTE_SWITCHES
 }
 
 pub fn is_fresh(measured_at: i64, now: i64, ttl_ms: i64) -> bool {
@@ -121,14 +138,14 @@ pub fn should_switch(
     cooldown_ms: i64,
 ) -> bool {
     let cooldown_ok = last_switch_ms == 0 || (now_ms - last_switch_ms) >= cooldown_ms;
-    cooldown_ok && (failures >= 3 || (failures >= 2 && slow_samples >= 6) || slow_samples >= 3)
+    cooldown_ok && (failures >= FAILURES_TO_SWITCH || slow_samples >= SLOW_SAMPLES_TO_SWITCH)
 }
 
 pub fn watchdog_poll_delay_ms(failures: usize, consecutive_null_switches: usize) -> u64 {
     if consecutive_null_switches > 0 {
         (10_000 * consecutive_null_switches as u64).min(30_000)
     } else if failures > 0 {
-        2_000
+        1_200
     } else {
         5_000
     }
@@ -140,17 +157,36 @@ mod tests {
 
     #[test]
     fn fast_threshold_matches_64kbps() {
-        // 32 KiB in 500ms = 65,536 B/s -> fast
         assert!(is_fast(32_768, 500));
-        // 32 KiB in 800ms = 40,960 B/s -> slow
         assert!(!is_fast(32_768, 800));
+        assert!(!is_fast(8_192, 10));
     }
 
     #[test]
-    fn switch_triggers_after_three_failures_or_slow_samples() {
+    fn sustained_stream_requires_64kib_at_64kbps() {
+        assert!(!is_sustained_stream_healthy(true, 32_768, 400));
+        assert!(is_sustained_stream_healthy(true, 65_536, 900));
+        assert!(!is_sustained_stream_healthy(true, 65_536, 2_000));
+        assert!(!is_sustained_stream_healthy(false, 65_536, 400));
+    }
+
+    #[test]
+    fn switch_triggers_after_three_failures_or_three_slow_samples() {
+        assert_eq!(FAILURES_TO_SWITCH, 3);
+        assert_eq!(SLOW_SAMPLES_TO_SWITCH, 3);
         assert!(!should_switch(2, 2, 100_000, 0, SWITCH_COOLDOWN_MS));
         assert!(should_switch(3, 0, 100_000, 0, SWITCH_COOLDOWN_MS));
         assert!(should_switch(0, 3, 100_000, 0, SWITCH_COOLDOWN_MS));
-        assert!(!should_switch(3, 0, 100_000, 90_000, SWITCH_COOLDOWN_MS));
+        assert!(!should_switch(3, 3, 100_000, 90_000, SWITCH_COOLDOWN_MS));
+        assert!(should_switch(3, 0, 130_000, 90_000, SWITCH_COOLDOWN_MS));
+    }
+
+    #[test]
+    fn watchdog_poll_delays_match_android_policy() {
+        assert_eq!(watchdog_poll_delay_ms(0, 0), 5_000);
+        assert_eq!(watchdog_poll_delay_ms(1, 0), 1_200);
+        assert_eq!(watchdog_poll_delay_ms(2, 0), 1_200);
+        assert_eq!(watchdog_poll_delay_ms(0, 2), 20_000);
+        assert_eq!(watchdog_poll_delay_ms(0, 9), 30_000);
     }
 }
