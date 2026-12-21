@@ -10,8 +10,8 @@ use tokio::sync::{Mutex as AsyncMutex, Notify};
 use crate::config::{build_runtime_config_json, ProfileItem};
 use crate::ffi_core::CoreLibrary;
 use crate::health_policy::{
-    is_fast, should_switch, watchdog_poll_delay_ms, DEAD_COOLDOWN_MS, MAX_SLOW_ROUTE_SWITCHES,
-    MIN_PAYLOAD_BYTES, SLOW_COOLDOWN_MS, THROUGHPUT_INTERVAL_MS,
+    is_fast, is_sustained_stream_healthy, should_switch, watchdog_poll_delay_ms, DEAD_COOLDOWN_MS,
+    MAX_SLOW_ROUTE_SWITCHES, SLOW_COOLDOWN_MS, SUSTAINED_PAYLOAD_BYTES, THROUGHPUT_INTERVAL_MS,
 };
 use crate::network::detect_physical_network;
 use crate::proxy_win::disable_system_proxy;
@@ -27,10 +27,24 @@ const CONNECTIVITY_URLS: [&str; 2] = [
     "https://www.gstatic.com/generate_204",
 ];
 const THROUGHPUT_URLS: [&str; 3] = [
-    "https://speed.cloudflare.com/__down?bytes=32768",
-    "https://cdn.jsdelivr.net/npm/axios@1.7.0/dist/axios.min.js",
+    "https://speed.cloudflare.com/__down?bytes=65536",
+    "https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js",
     "https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js",
 ];
+
+fn probe_youtube_reachable(core_lib: &CoreLibrary) -> bool {
+    let web = core_lib.probe_live("https://www.youtube.com/generate_204", 0, 4500);
+    let web_ok = web.code == 204 || ((200..=399).contains(&web.code) && !web.restricted);
+    if !web_ok {
+        return false;
+    }
+    let thumb = core_lib.probe_live("https://i.ytimg.com/generate_204", 0, 4500);
+    if thumb.code == 204 || ((200..=399).contains(&thumb.code) && !thumb.restricted) {
+        return true;
+    }
+    let redir = core_lib.probe_live("https://redirector.googlevideo.com/report_mapping", 1024, 4500);
+    (200..=399).contains(&redir.code) && !redir.restricted
+}
 
 #[derive(Clone)]
 pub struct WatchdogContext {
@@ -63,9 +77,11 @@ pub fn spawn_watchdog_and_telemetry(ctx: WatchdogContext) {
         let mut slow_switches = 0usize;
         let mut consecutive_null_switches = 0usize;
         let mut last_switch_ms = 0i64;
-        let mut last_throughput_ms = now_ms();
+        let mut last_throughput_ms = 0i64;
         let mut last_prewarm_ms = 0i64;
         let mut stable_since_ms = now_ms();
+        let mut youtube_verified = false;
+        let mut geo_sync_checked = false;
 
         loop {
             let delay = watchdog_poll_delay_ms(failures, consecutive_null_switches);
@@ -76,8 +92,10 @@ pub fn spawn_watchdog_and_telemetry(ctx: WatchdogContext) {
                     slow_samples = 0;
                     slow_switches = 0;
                     consecutive_null_switches = 0;
+                    last_switch_ms = 0;
                     stable_since_ms = now_ms();
-                    last_throughput_ms = stable_since_ms;
+                    last_throughput_ms = 0;
+                    youtube_verified = false;
                     continue;
                 }
                 _ = wd_ctx.stop_notify.notified() => break,
@@ -131,11 +149,21 @@ pub fn spawn_watchdog_and_telemetry(ctx: WatchdogContext) {
                 if alive_rtt > 0 {
                     *wd_ctx.last_ping_ms.lock().unwrap_or_else(|p| p.into_inner()) = alive_rtt;
                 }
-                if (now - last_throughput_ms) as u64 >= THROUGHPUT_INTERVAL_MS {
+                if last_throughput_ms == 0 || (now - last_throughput_ms) as u64 >= THROUGHPUT_INTERVAL_MS {
+                    let is_initial_check = last_throughput_ms == 0;
                     last_throughput_ms = now;
                     let mut fast_ok = false;
+                    let mut sustained_ok = false;
                     let mut aborted = false;
+                    let throughput_deadline = std::time::Instant::now()
+                        + std::time::Duration::from_millis(18_000);
                     for t_url in THROUGHPUT_URLS {
+                        let remaining = throughput_deadline
+                            .saturating_duration_since(std::time::Instant::now());
+                        if remaining < std::time::Duration::from_millis(1_000) {
+                            break;
+                        }
+                        let timeout_ms = (remaining.as_millis() as i64).clamp(1_000, 6_500) as i32;
                         let lib_t = core_lib.clone();
                         let t_url_owned = t_url.to_string();
                         let res = tokio::select! {
@@ -144,14 +172,14 @@ pub fn spawn_watchdog_and_telemetry(ctx: WatchdogContext) {
                                 break;
                             }
                             r = tokio::task::spawn_blocking(move || {
-                                lib_t.probe_live(&t_url_owned, 32_768, 8000)
+                                lib_t.probe_live(&t_url_owned, SUSTAINED_PAYLOAD_BYTES, timeout_ms)
                             }) => r.unwrap_or_default(),
                         };
                         if !wd_ctx.running_flag.load(Ordering::Relaxed) {
                             aborted = true;
                             break;
                         }
-                        if res.valid_payload && res.bytes >= MIN_PAYLOAD_BYTES {
+                        if res.valid_payload && res.bytes >= SUSTAINED_PAYLOAD_BYTES {
                             let prof = wd_ctx
                                 .active_profile
                                 .lock()
@@ -162,8 +190,9 @@ pub fn spawn_watchdog_and_telemetry(ctx: WatchdogContext) {
                                 &prof,
                                 res.bytes,
                                 res.elapsed_ms,
-                                res.elapsed_ms,
+                                0,
                             );
+                            sustained_ok = is_sustained_stream_healthy(res.valid_payload, res.bytes, res.elapsed_ms);
                             fast_ok = is_fast(res.bytes, res.elapsed_ms);
                             break;
                         }
@@ -171,7 +200,37 @@ pub fn spawn_watchdog_and_telemetry(ctx: WatchdogContext) {
                     if aborted {
                         break;
                     }
-                    if fast_ok {
+                    if !youtube_verified && sustained_ok {
+                        let lib_yt = core_lib.clone();
+                        let yt_ok = tokio::select! {
+                            _ = wd_ctx.stop_notify.notified() => {
+                                aborted = true;
+                                false
+                            }
+                            r = tokio::task::spawn_blocking(move || probe_youtube_reachable(&lib_yt)) => {
+                                r.unwrap_or(false)
+                            }
+                        };
+                        if aborted {
+                            break;
+                        }
+                        youtube_verified = yt_ok;
+                        if !yt_ok {
+                            // Immediate failover if YouTube web/media CDN is blocked on this node
+                            failures = 3;
+                        }
+                    }
+                    if sustained_ok && !geo_sync_checked {
+                        geo_sync_checked = true;
+                        let sp = wd_ctx.socks_port;
+                        tokio::spawn(async move {
+                            crate::geo_updater::sync_geo_assets_if_due(sp).await;
+                        });
+                    }
+                    if is_initial_check && !sustained_ok {
+                        // Immediate failover on initial 64 KiB DPI mid-stream cut
+                        failures = 3;
+                    } else if fast_ok {
                         slow_samples = 0;
                         if now - stable_since_ms >= 180_000 {
                             slow_switches = 0;
