@@ -1,0 +1,76 @@
+name: Update Android Xray Core & Geo Assets
+
+on:
+  schedule:
+    # Check weekly on Mondays at 03:30 UTC
+    - cron: "30 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-core:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check & download latest AndroidLibXrayLite libv2ray.aar
+        id: core
+        shell: bash
+        run: |
+          set -euo pipefail
+          META=$(curl -fsSL https://api.github.com/repos/2dust/AndroidLibXrayLite/releases/latest)
+          TAG=$(echo "$META" | jq -r '.tag_name')
+          AAR_URL=$(echo "$META" | jq -r '.assets[] | select(.name == "libv2ray.aar") | .browser_download_url')
+          echo "Latest AndroidLibXrayLite: $TAG ($AAR_URL)"
+          mkdir -p v2rayNG/V2rayNG/app/libs
+          curl -fsSL "$AAR_URL" -o /tmp/libv2ray.aar
+          NEW_SHA=$(sha256sum /tmp/libv2ray.aar | awk '{print $1}')
+          OLD_SHA=$(sha256sum v2rayNG/V2rayNG/app/libs/libv2ray.aar 2>/dev/null | awk '{print $1}' || echo "")
+          if [ "$NEW_SHA" != "$OLD_SHA" ]; then
+            mv /tmp/libv2ray.aar v2rayNG/V2rayNG/app/libs/libv2ray.aar
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "libv2ray.aar is already up to date ($TAG)."
+          fi
+
+      - name: Update bundled geo assets (Loyalsoldier/v2ray-rules-dat)
+        id: geo
+        shell: bash
+        run: |
+          set -euo pipefail
+          ASSETS_DIR="v2rayNG/V2rayNG/app/src/main/assets"
+          mkdir -p "$ASSETS_DIR"
+          UPDATED=false
+          for f in geoip.dat geosite.dat geoip-only-cn-private.dat; do
+            TMP="/tmp/$f"
+            if curl -fsSL "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/$f" -o "$TMP"; then
+              NEW_SHA=$(sha256sum "$TMP" | awk '{print $1}')
+              OLD_SHA=$(sha256sum "$ASSETS_DIR/$f" 2>/dev/null | awk '{print $1}' || echo "")
+              if [ "$NEW_SHA" != "$OLD_SHA" ]; then
+                mv "$TMP" "$ASSETS_DIR/$f"
+                UPDATED=true
+              fi
+            fi
+          done
+          echo "changed=$UPDATED" >> "$GITHUB_OUTPUT"
+
+      - name: Commit updated core/geo assets
+        if: steps.core.outputs.changed == 'true' || steps.geo.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add v2rayNG/V2rayNG/app/libs/libv2ray.aar v2rayNG/V2rayNG/app/src/main/assets/*.dat || true
+          if git diff --cached --quiet; then
+            echo "No staged changes to commit."
+            exit 0
+          fi
+          TAG="${{ steps.core.outputs.tag }}"
+          git commit -m "chore(android): auto-update Xray core ${TAG:-and geo assets}"
+          git push
