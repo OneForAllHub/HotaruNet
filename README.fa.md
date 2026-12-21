@@ -2,15 +2,16 @@
 
 <img src="V2rayNG/app/src/main/ic_launcher-web.png" alt="لوگوی فیلترشکن هوتارو نت برای اندروید و ویندوز" width="112" height="112" />
 
-# ⚡ HotaruNet (هوتارو نت) — فیلترشکن هوشمند و رایگان اندروید و ویندوز
+# ⚡ HotaruNet (هوتارو نت) — فیلترشکن هوشمند و رایگان اندروید، ویندوز و لینوکس
 
-**کلاینت خودکار، پرسرعت، کم‌مصرف و بدون نیاز به کانفیگ برای اندروید و ویندوز ۱۰ و ۱۱**  
-*(VLESS REALITY • VMess • Trojan • Shadowsocks • Hysteria 2 • XHTTP • Wintun TUN)*
+**کلاینت خودکار، پرسرعت، کم‌مصرف و بدون نیاز به کانفیگ برای اندروید، ویندوز ۱۰ و ۱۱ و لینوکس**  
+*(VLESS REALITY • VMess • Trojan • Shadowsocks • Hysteria 2 • XHTTP • Wintun TUN • Linux .deb/.tar.gz)*
 
 🌐 **زبان:** [🇬🇧 English](README.md) | **🇮🇷 فارسی (Persian)**
 
 [![Latest Release](https://img.shields.io/github/v/release/OneForAllHub/HotaruNet?style=for-the-badge&color=00F5D4&logo=github)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-0078D6?style=for-the-badge&logo=windows)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
+[![Linux](https://img.shields.io/badge/Linux-x86__64%20(.deb%20%2F%20.tar.gz)-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024--35)-3DDC84?style=for-the-badge&logo=android)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/OneForAllHub/HotaruNet/total?style=for-the-badge&color=00E5FF&logo=github)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
 [![Telegram](https://img.shields.io/badge/Telegram-@OneForAllHub-26A5E4?style=for-the-badge&logo=telegram)](https://t.me/OneForAllHub)
@@ -77,6 +78,15 @@ HotaruNet به‌صورت کاملاً نیتیو برای **ویندوز (کا�
 > 💡 **پرتابل و بدون نیاز به نصب پیش‌نیاز:** روی **ویندوز ۱۱** و **ویندوز ۱۰ استاندارد (۶۴ بیتی)** بلافاصله اجرا می‌شود و به هیچ پیش‌نیازی مثل `.NET`، `VC++ Redistributable` یا نصب درایور جداگانه نیاز ندارد. تنها روی ویندوزهای دست‌کاری‌شده یا خیلی سبک (*Windows 10 LTSC / Lite* که مرورگر Edge کامل حذف شده است) نصب یک‌باره پیش‌نیاز ۲ مگابایتی رسمی مایکروسافت ([Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)) لازم است و دسترسی Administrator هم صرفاً برای **حالت TUN** نیاز می‌شود.
 
 > 🛡️ **توضیح درباره هشدار ویندوز (Windows protected your PC / Unknown publisher):** هوتارو نت یک پروژهٔ کاملاً رایگان و متن‌باز است و گواهی تجاری گران‌قیمت امضای کد مایکروسافت (EV Code Signing) ندارد؛ به همین دلیل ممکن است Windows SmartScreen در اولین اجرا پیام «ناشر ناشناس» نمایش دهد. این هشدار به معنی ناامن بودن برنامه **نیست**! تمام کد منبع با مجوز GPL-3.0 در گیت‌هاب عمومی است، بیلدها به‌صورت شفاف توسط GitHub Actions ساخته می‌شوند و هش SHA-256 همه فایل‌ها منتشر می‌شود. پس از دانلود از صفحه رسمی Releases، روی **More info** و سپس **Run anyway** کلیک کنید.
+
+---
+
+### 🐧 دانلود نسخه لینوکس (x86_64)
+
+| بسته دانلودی | توزیع هدف | توضیحات و کد اعتبارسنجی (SHA-256) |
+| --- | --- | --- |
+| [**`HotaruNet_v2.3.50_linux_amd64.deb`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.50/HotaruNet_v2.3.50_linux_amd64.deb) | **اوبونتو / دبیان (۶۴ بیتی)** | پکیج نصب مستقیم `.deb` با پشتیبانی از پروکسی سیستم در GNOME (`gsettings`) و KDE Plasma (`kwriteconfig5/6`) + حالت بدون پروکسی.<br/>`SHA-256: 9238F47B77C51623A59F1A8930D250A45046ECF9FA61824AB580AFD57CC7212C` |
+| [**`HotaruNet_v2.3.50_linux_x86_64.tar.gz`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.50/HotaruNet_v2.3.50_linux_x86_64.tar.gz) | **تمام توزیع‌های لینوکس** | آرشیو پرتابل (`hotarunet`، `libhotarucore.so`، `assets/`) برای Arch، Fedora، openSUSE و...<br/>`SHA-256: 643CD8C22DD0CE8A70A97ED25F2DEC030D47F613420230EE584E8588DE0CB140` |
 
 ---
 
