@@ -2,15 +2,16 @@
 
 <img src="V2rayNG/app/src/main/ic_launcher-web.png" alt="HotaruNet Autonomous VPN Logo" width="112" height="112" />
 
-# ⚡ HotaruNet — Autonomous Android & Windows VPN Client
+# ⚡ HotaruNet — Autonomous Android, Windows & Linux VPN Client
 
-**Free, Open-Source, Zero-Config Anti-Censorship VPN Client for Android & Windows 10/11**  
-*(VLESS REALITY • VMess • Trojan • Shadowsocks • Hysteria 2 • XHTTP • Wintun TUN)*
+**Free, Open-Source, Zero-Config Anti-Censorship VPN Client for Android, Windows 10/11 & Linux**  
+*(VLESS REALITY • VMess • Trojan • Shadowsocks • Hysteria 2 • XHTTP • Wintun TUN • Linux .deb/.tar.gz)*
 
 🌐 **Language:** **English** | [🇮🇷 فارسی (Persian)](README.fa.md)
 
 [![Latest Release](https://img.shields.io/github/v/release/OneForAllHub/HotaruNet?style=for-the-badge&color=00F5D4&logo=github)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-0078D6?style=for-the-badge&logo=windows)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
+[![Linux](https://img.shields.io/badge/Linux-x86__64%20(.deb%20%2F%20.tar.gz)-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024--35)-3DDC84?style=for-the-badge&logo=android)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/OneForAllHub/HotaruNet/total?style=for-the-badge&color=00E5FF&logo=github)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
 [![Telegram](https://img.shields.io/badge/Telegram-@OneForAllHub-26A5E4?style=for-the-badge&logo=telegram)](https://t.me/OneForAllHub)
@@ -75,6 +76,15 @@ High-performance portable client featuring **3 flexible routing modes**: **Syste
 > 💡 **Zero-Prerequisite Portable Build:** Runs out-of-the-box on 64-bit Windows 11 and standard Windows 10 — **no `.NET`, no `VC++ Redistributable`, and no separate driver installer required**. Only stripped custom OS editions (*Windows 10 LTSC / Lite* where Edge was completely removed) require Microsoft's 2 MB [Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/), and Administrator rights are only needed for optional **TUN Mode**.
 
 > 🛡️ **Windows SmartScreen ("Windows protected your PC" / "Unknown publisher"):** HotaruNet is a free, community-funded open-source project without a commercial EV code-signing certificate. Because the `.exe` is unsigned, Windows Defender SmartScreen may show a warning on first launch — this does **not** mean the app is unsafe. All source code is public under GPL-3.0, binaries are built transparently via GitHub Actions, and SHA-256 checksums are published on every release. When downloaded from official GitHub Releases, click **More info** → **Run anyway**.
+
+---
+
+### 🐧 Download for Linux (x86_64)
+
+| Release Package | Target Distros | Description & SHA-256 Checksum |
+| --- | --- | --- |
+| [**`HotaruNet_v2.3.50_linux_amd64.deb`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.50/HotaruNet_v2.3.50_linux_amd64.deb) | **Ubuntu / Debian (64-bit)** | Native `.deb` package with GNOME (`gsettings`) & KDE Plasma (`kwriteconfig5/6`) system proxy support + No Proxy mode.<br/>`SHA-256: 9238F47B77C51623A59F1A8930D250A45046ECF9FA61824AB580AFD57CC7212C` |
+| [**`HotaruNet_v2.3.50_linux_x86_64.tar.gz`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.50/HotaruNet_v2.3.50_linux_x86_64.tar.gz) | **All Linux x86_64** | Portable archive (`hotarunet`, `libhotarucore.so`, `assets/`) for Arch, Fedora, openSUSE, etc.<br/>`SHA-256: 643CD8C22DD0CE8A70A97ED25F2DEC030D47F613420230EE584E8588DE0CB140` |
 
 ---
 
