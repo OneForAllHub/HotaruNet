@@ -1361,8 +1361,8 @@ def globalping_verify_iran(host: str, port: int | None, proto: str = "tcp", time
     poll_url = f"https://api.globalping.io/v1/measurements/{urllib.parse.quote(str(meas_id))}"
     finished_cnt = 0
     ok_cnt = 0
-    for poll_idx in range(3):
-        time.sleep(0.9 if poll_idx == 0 else 1.0)
+    for poll_idx in range(4 if use_https_sni else 3):
+        time.sleep((1.0 if poll_idx == 0 else 1.2) if use_https_sni else (0.9 if poll_idx == 0 else 1.0))
         try:
             req = urllib.request.Request(poll_url, headers=CHECK_HOST_UA)
             with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -1375,8 +1375,9 @@ def globalping_verify_iran(host: str, port: int | None, proto: str = "tcp", time
             for item in results:
                 res_obj = item.get("result") or {}
                 stats = res_obj.get("stats") or {}
-                timings = res_obj.get("timings") or []
-                is_fin = res_obj.get("status") == "finished" or stats.get("rcv", 0) > 0
+                timings = res_obj.get("timings") or {}
+                raw_status = res_obj.get("status")
+                is_fin = raw_status in ("finished", "failed") or (isinstance(stats, dict) and stats.get("rcv", 0) > 0)
                 if is_fin:
                     finished_cnt += 1
                     if use_https_sni:
@@ -1388,11 +1389,17 @@ def globalping_verify_iran(host: str, port: int | None, proto: str = "tcp", time
                             or "peyvandha" in raw_out
                             or "10.10.34." in raw_out
                         )
-                        if not is_spoofed and isinstance(status_code, int) and 100 <= status_code <= 599:
+                        if (
+                            raw_status == "finished"
+                            and not is_spoofed
+                            and isinstance(status_code, int)
+                            and 100 <= status_code <= 599
+                        ):
                             ok_cnt += 1
                     else:
-                        if stats.get("rcv", 0) > 0 or any(
-                            isinstance(t, dict) and t.get("rtt") is not None for t in timings
+                        if isinstance(stats, dict) and (
+                            stats.get("rcv", 0) > 0
+                            or (isinstance(timings, list) and any(isinstance(t, dict) and t.get("rtt") is not None for t in timings))
                         ):
                             ok_cnt += 1
             needed = 2 if len(results) >= 2 else 1
