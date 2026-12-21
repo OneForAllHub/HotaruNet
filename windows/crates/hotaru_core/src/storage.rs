@@ -114,7 +114,10 @@ pub struct HotaruPersistedState {
     pub live_online: u64,
     #[serde(default)]
     pub live_online_updated_at_ms: u64,
+    #[serde(default)]
     pub last_harvest_ms: i64,
+    #[serde(default)]
+    pub last_geo_sync_ms: i64,
     #[serde(default)]
     pub last_feed_sha256: String,
     #[serde(default)]
@@ -179,6 +182,7 @@ impl Default for HotaruPersistedState {
             live_online: 0,
             live_online_updated_at_ms: 0,
             last_harvest_ms: 0,
+            last_geo_sync_ms: 0,
             last_feed_sha256: String::new(),
             last_scan_ms: 0,
             verified_guids: Vec::new(),
