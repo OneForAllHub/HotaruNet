@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, Semaphore};
 use zeroize::Zeroizing;
@@ -23,16 +23,57 @@ use crate::health_policy::{
 use crate::network::{detect_physical_network, NetworkKind, PhysicalNetworkInfo};
 use crate::storage::{mutate_state, with_state, TierNetworkStat, TunnelEvidence};
 
+const SCAN_TOTAL_BUDGET_MS: u64 = 75_000;
+const GATE_FALLBACK_POOL_SIZE: usize = 12;
+const PROBE_ATTEMPT_TIMEOUT_MS: i32 = 5_500;
+
+fn probe_concurrency(cores: usize) -> usize {
+    cores.clamp(4, 12)
+}
+
+fn remaining_budget_ms(started_ms: u64, now_ms: u64, budget_ms: u64) -> u64 {
+    budget_ms.saturating_sub(now_ms.saturating_sub(started_ms))
+}
+
+fn minimum_wave_budget_ms(probe_timeout_ms: u64) -> u64 {
+    probe_timeout_ms + 1_500
+}
+
+fn scan_batch_size(cores: usize, remaining_ms: u64, probe_timeout_ms: u64) -> usize {
+    let c = probe_concurrency(cores);
+    let single = minimum_wave_budget_ms(probe_timeout_ms);
+    if remaining_ms >= single.saturating_mul(2) { c * 2 } else { c }
+}
+
+fn select_gate_candidates(
+    ordered_guids: &[String],
+    excluded: &HashSet<String>,
+    blacklisted: &HashSet<String>,
+    limit: usize,
+) -> Vec<String> {
+    let mut healthy = Vec::new();
+    let mut rescued = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in ordered_guids {
+        let g = raw.trim();
+        if g.is_empty() || excluded.contains(g) || !seen.insert(g) {
+            continue;
+        }
+        if blacklisted.contains(g) {
+            rescued.push(g.to_string());
+        } else {
+            healthy.push(g.to_string());
+        }
+    }
+    healthy.into_iter().chain(rescued).take(limit).collect()
+}
+
 const STAGE1_CONCURRENCY: usize = 96;
 const STAGE1_TIMEOUT_MS: u64 = 1200;
 const STAGE1_RETRY_TIMEOUT_MS: u64 = 900;
 const STAGE1_TOP_CANDIDATES: usize = 450;
-const STAGE3_CANDIDATES: usize = 16;
-const STAGE3_PROBE_CONCURRENCY: usize = 16;
-const STAGE3_DEEP_CANDIDATES: usize = 32;
-const STAGE3_RESCUE_CANDIDATES: usize = 16;
-const STAGE3_TIMEOUT_MS: i32 = 4800;
-const STAGE3_RESCUE_TIMEOUT_MS: i32 = 4500;
+const STAGE3_TIMEOUT_MS: i32 = PROBE_ATTEMPT_TIMEOUT_MS;
+const STAGE3_RESCUE_TIMEOUT_MS: i32 = 5_000;
 const PROBE_BYTES: i32 = 32_768;
 const SHOOTOUT_PROBE_BYTES: i32 = 65_536;
 const SUSTAINED_STREAM_BYTES: i32 = 65_536;
@@ -76,8 +117,25 @@ fn upsert_warm_winners(
             saved_at_ms: now,
         });
     }
-    existing.sort_by(|a, b| b.speed_bps.cmp(&a.speed_bps).then_with(|| b.saved_at_ms.cmp(&a.saved_at_ms)));
-    existing.truncate(WARM_CACHE_MAX);
+    // Keep a separate top-N per physical network; a faster cellular winner must never
+    // evict the Wi-Fi winners that are matched by exact network_key later.
+    let mut per_network: HashMap<String, Vec<crate::storage::WarmWinnerEntry>> = HashMap::new();
+    for e in existing.drain(..) {
+        per_network.entry(e.network.clone()).or_default().push(e);
+    }
+    let mut trimmed = Vec::new();
+    for (_, mut list) in per_network {
+        list.sort_by(|a, b| {
+            b.speed_bps
+                .cmp(&a.speed_bps)
+                .then_with(|| b.saved_at_ms.cmp(&a.saved_at_ms))
+        });
+        list.truncate(WARM_CACHE_MAX);
+        trimmed.extend(list);
+    }
+    trimmed.sort_by(|a, b| b.saved_at_ms.cmp(&a.saved_at_ms));
+    trimmed.truncate(WARM_CACHE_MAX * 4);
+    *existing = trimmed;
 }
 
 pub fn match_warm_cache_guids(
@@ -119,6 +177,7 @@ pub fn match_warm_cache_guids(
 }
 const HOT_BACKUP_MAX: usize = 3;
 const HOT_BACKUP_TTL_MS: i64 = 120_000;
+const HOT_BACKUP_REFRESH_MARGIN_MS: i64 = 35_000;
 const MIN_SATISFICING_WIRE_BPS: i64 = 256_000;
 const FAST_ENOUGH_FINALIST_WIRE_BPS: i64 = 512_000;
 
@@ -134,10 +193,18 @@ const RESCUE_204_URL: &str = "https://www.gstatic.com/generate_204";
 
 static HARVEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static SCAN_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static PREWARM_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static PROBE_SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
 static BLACKLIST: OnceLock<std::sync::Mutex<HashSet<String>>> = OnceLock::new();
 static VERIFIED_QUEUE: OnceLock<std::sync::Mutex<Vec<ProfileItem>>> = OnceLock::new();
 static HOT_BACKUP_QUEUE: OnceLock<std::sync::Mutex<Vec<HotBackupEntry>>> = OnceLock::new();
 static CONNECT_STAGE: OnceLock<std::sync::Mutex<String>> = OnceLock::new();
+// Stage-1 TCP-reachability/RTT order from the latest scan, reused by gate rotation.
+static LAST_GATE_ORDER: OnceLock<std::sync::Mutex<Vec<String>>> = OnceLock::new();
+
+fn last_gate_order() -> &'static std::sync::Mutex<Vec<String>> {
+    LAST_GATE_ORDER.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
 
 #[derive(Debug, Clone)]
 pub struct HotBackupEntry {
@@ -202,6 +269,19 @@ struct VerifiedCandidate {
     speed_bps: i64,
     score: i64,
     youtube_ok: bool,
+    /// True only when this candidate passed the heavier 64 KiB sustained phase itself.
+    sustained_verified: bool,
+}
+
+fn probe_semaphore() -> Arc<Semaphore> {
+    PROBE_SEM
+        .get_or_init(|| {
+            let cores = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4);
+            Arc::new(Semaphore::new(probe_concurrency(cores)))
+        })
+        .clone()
 }
 
 pub fn now_ms() -> i64 {
@@ -279,7 +359,9 @@ pub fn pop_valid_hot_backup_from(
         let expired = e.verified_at_ms <= 0 || now - e.verified_at_ms > HOT_BACKUP_TTL_MS || now < e.verified_at_ms;
         let wrong_net = !net_key.is_empty() && !e.net_key.is_empty() && e.net_key != net_key;
         let is_failed = failed_guid == Some(e.profile.guid.as_str());
-        !expired && !wrong_net && !is_failed && !blacklisted.contains(&e.profile.guid)
+        // Only genuinely measured backups may be used for instant switch.
+        let unmeasured = e.speed_bps <= 1;
+        !expired && !wrong_net && !unmeasured && !is_failed && !blacklisted.contains(&e.profile.guid)
     });
     let best_idx = entries
         .iter()
@@ -308,11 +390,26 @@ pub fn blacklist_guid(guid: &str) {
         .insert(guid.to_string());
 }
 
+/// Removes a guid from the transient blacklist (used after a manual Switch Route so the
+/// previously healthy active node is not poisoned for the next 3 minutes).
+pub fn unblacklist_guid(guid: &str) {
+    if guid.is_empty() {
+        return;
+    }
+    blacklist_set()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(guid);
+}
+
 pub fn clear_transient_blocks() {
     blacklist_set()
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .clear();
+    if let Ok(mut order) = last_gate_order().lock() {
+        order.clear();
+    }
     clear_hot_backup_queue();
 }
 
@@ -588,6 +685,7 @@ fn score_verified_candidate(
         speed_bps: bps,
         score,
         youtube_ok: true,
+        sustained_verified: false,
     }
 }
 
@@ -1111,6 +1209,7 @@ async fn verify_finalists_shootout(
     primary_url: &str,
     bind_if: Option<&str>,
     require_payload: bool,
+    preserve_winners_on_failure: bool,
 ) -> Vec<VerifiedCandidate> {
     if winners.is_empty() {
         return winners;
@@ -1144,20 +1243,36 @@ async fn verify_finalists_shootout(
         let tx_c = tx.clone();
         let cancel_c = cancel_shootout.clone();
         handles.push(tokio::spawn(async move {
-            let Ok(_permit) = sem_c.acquire_owned().await else {
+            let Ok(local_permit) = sem_c.acquire_owned().await else {
                 let _ = tx_c.send(None);
                 return;
             };
             if cancel_c.load(Ordering::Relaxed) {
+                drop(local_permit);
+                let _ = tx_c.send(None);
+                return;
+            }
+            let global_sem = probe_semaphore();
+            let Ok(global_permit) = global_sem.acquire_owned().await else {
+                let _ = tx_c.send(None);
+                return;
+            };
+            if cancel_c.load(Ordering::Relaxed) {
+                drop(global_permit);
+                drop(local_permit);
                 let _ = tx_c.send(None);
                 return;
             }
             let out = tokio::task::spawn_blocking(move || {
+                // Keep both permits inside the blocking closure: aborting the outer task must not
+                // release a slot while the Go/Xray core probe is still running.
+                let _local_permit = local_permit;
+                let _global_permit = global_permit;
                 if cancel_c.load(Ordering::Relaxed) {
                     return None;
                 }
                 let Some(lib) = lib_opt else {
-                    return Some(vc);
+                    return if cancel_c.load(Ordering::Relaxed) { None } else { Some(vc) };
                 };
                 let Some(cfg) = build_probe_config_json(&vc.profile, bind_c.as_deref()) else {
                     return None;
@@ -1175,6 +1290,9 @@ async fn verify_finalists_shootout(
                     (res, ok)
                 };
                 let (mut res, mut passed) = check_url(&alt_c, max_bytes);
+                if cancel_c.load(Ordering::Relaxed) {
+                    return None;
+                }
                 if !passed && !cancel_c.load(Ordering::Relaxed) {
                     // Fallback to a 2nd independent CDN so a single blocked CDN never disqualifies healthy nodes.
                     let second_url = if alt_c == GOOGLE_CDN_PAYLOAD_URL {
@@ -1184,19 +1302,54 @@ async fn verify_finalists_shootout(
                     };
                     let fallback_bytes = if require_payload { PROBE_BYTES } else { 0 };
                     (res, passed) = check_url(second_url, fallback_bytes);
+                    if cancel_c.load(Ordering::Relaxed) {
+                        return None;
+                    }
                 }
                 if passed {
                     let yt_ok = if require_payload && !cancel_c.load(Ordering::Relaxed) {
-                        let yt_res = lib.probe_outbound(
+                        let yt_web = lib.probe_outbound(
                             cfg.clone(),
                             "https://www.youtube.com/generate_204",
                             0,
-                            3800,
+                            4200,
                         );
-                        yt_res.ok && yt_res.elapsed_ms > 0
+                        if cancel_c.load(Ordering::Relaxed) {
+                            return None;
+                        }
+                        if !(yt_web.ok && yt_web.elapsed_ms > 0) {
+                            false
+                        } else {
+                            let yt_img = lib.probe_outbound(
+                                cfg.clone(),
+                                "https://i.ytimg.com/generate_204",
+                                0,
+                                4200,
+                            );
+                            if cancel_c.load(Ordering::Relaxed) {
+                                return None;
+                            }
+                            if yt_img.ok && yt_img.elapsed_ms > 0 {
+                                true
+                            } else {
+                                let yt_redir = lib.probe_outbound(
+                                    cfg.clone(),
+                                    "https://redirector.googlevideo.com/report_mapping",
+                                    1024,
+                                    4200,
+                                );
+                                if cancel_c.load(Ordering::Relaxed) {
+                                    return None;
+                                }
+                                yt_redir.ok && yt_redir.elapsed_ms > 0
+                            }
+                        }
                     } else {
                         true
                     };
+                    if cancel_c.load(Ordering::Relaxed) {
+                        return None;
+                    }
                     let cand = CandidatePotential {
                         profile: vc.profile.clone(),
                         prebench_kbps: extract_prebench_kbps(&vc.profile.remarks),
@@ -1279,8 +1432,13 @@ async fn verify_finalists_shootout(
     }
 
     if survivors.is_empty() {
-        // Alternate CDNs may be throttled or unreachable even when primary passed; preserve verified winners.
-        return winners;
+        // Payload waves may preserve their already payload-verified winners when alternate CDNs
+        // are throttled; connectivity-only rescue winners must fail closed instead.
+        return if preserve_winners_on_failure {
+            winners
+        } else {
+            Vec::new()
+        };
     }
 
     survivors.sort_by(|a, b| {
@@ -1307,15 +1465,16 @@ async fn verify_candidate_batch_two_phase(
     grace_ms_after_first: u64,
     blacklist_on_failure: bool,
     timeout_ms: i32,
-) -> (Vec<VerifiedCandidate>, bool) {
+) -> (Vec<VerifiedCandidate>, bool, Vec<String>) {
     if batch.is_empty() {
-        return (Vec::new(), false);
+        return (Vec::new(), false, Vec::new());
     }
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Option<(VerifiedCandidate, bool)>>();
     let physical_ok = net.has_internet;
     let net_key = net.network_key.clone();
     let phase_cancel = std::sync::Arc::new(AtomicBool::new(false));
-    let sem = std::sync::Arc::new(Semaphore::new(STAGE3_PROBE_CONCURRENCY));
+    let failed: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sem = probe_semaphore();
     let mut handles = Vec::with_capacity(batch.len());
 
     for cand in batch {
@@ -1328,16 +1487,21 @@ async fn verify_candidate_batch_two_phase(
         let lib_ptr = CoreLibrary::global().ok();
         let sem_c = sem.clone();
         let cancel_c = phase_cancel.clone();
+        let failed_c = failed.clone();
         handles.push(tokio::spawn(async move {
-            let Ok(_permit) = sem_c.acquire_owned().await else {
+            let Ok(permit) = sem_c.acquire_owned().await else {
                 let _ = tx_c.send(None);
                 return;
             };
             if cancel_c.load(Ordering::Relaxed) {
+                drop(permit);
                 let _ = tx_c.send(None);
                 return;
             }
             let _ = tokio::task::spawn_blocking(move || {
+                // Hold the global probe permit inside the blocking closure: aborting the outer
+                // task must never release a slot while this Go/Xray probe core is still running.
+                let _permit = permit;
                 if cancel_c.load(Ordering::Relaxed) {
                     let _ = tx_c.send(None);
                     return;
@@ -1361,11 +1525,19 @@ async fn verify_candidate_batch_two_phase(
                     sustained_bytes,
                     5500,
                 ) {
+                    if cancel_c.load(Ordering::Relaxed) {
+                        let _ = tx_c.send(None);
+                        return;
+                    }
                     let wave_ok = two.wave.ok
                         && two.wave.valid_payload
                         && two.wave.bytes >= MIN_PAYLOAD_BYTES
                         && two.wave.elapsed_ms > 0;
                     if !wave_ok {
+                        failed_c
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .push(cand_c.profile.guid.clone());
                         if blacklist_on_failure && physical_ok {
                             record_tier_outcome(&net_k, cand_c.tier, 0, false);
                             blacklist_guid(&cand_c.profile.guid);
@@ -1382,7 +1554,9 @@ async fn verify_candidate_batch_two_phase(
                     let sust_ok = two.sustained.ok
                         && two.sustained.valid_payload
                         && two.sustained.bytes >= MIN_PAYLOAD_BYTES
-                        && two.sustained.elapsed_ms > 0;
+                        && two.sustained.elapsed_ms > 0
+                        && bytes_per_second(two.sustained.bytes, two.sustained.elapsed_ms)
+                            >= crate::health_policy::FAST_BYTES_PER_SECOND;
                     if sust_ok {
                         let sust_v = score_verified_candidate(
                             &cand_c,
@@ -1395,6 +1569,7 @@ async fn verify_candidate_batch_two_phase(
                             pure_rtt_ms: sust_v.pure_rtt_ms.min(wave_v.pure_rtt_ms.max(1)),
                             speed_bps: (wave_v.speed_bps + sust_v.speed_bps * 2) / 3,
                             score: (wave_v.score + sust_v.score * 2) / 3,
+                            sustained_verified: true,
                             ..sust_v
                         };
                         let fast = is_fast(two.sustained.bytes, blended.delay_ms);
@@ -1424,6 +1599,10 @@ async fn verify_candidate_batch_two_phase(
 
                 // Fallback when legacy DLL does not export HotaruProbeOutboundTwoPhase
                 let res = lib.probe_outbound(cfg, &w_url, PROBE_BYTES, timeout_ms);
+                if cancel_c.load(Ordering::Relaxed) {
+                    let _ = tx_c.send(None);
+                    return;
+                }
                 let passed = res.ok
                     && res.valid_payload
                     && res.bytes >= MIN_PAYLOAD_BYTES
@@ -1442,6 +1621,10 @@ async fn verify_candidate_batch_two_phase(
                     );
                     let _ = tx_c.send(Some((verified, false)));
                 } else {
+                    failed_c
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .push(cand_c.profile.guid.clone());
                     if blacklist_on_failure && physical_ok {
                         record_tier_outcome(&net_k, cand_c.tier, 0, false);
                         blacklist_guid(&cand_c.profile.guid);
@@ -1500,7 +1683,8 @@ async fn verify_candidate_batch_two_phase(
             .then_with(|| b.speed_bps.cmp(&a.speed_bps))
             .then_with(|| a.delay_ms.cmp(&b.delay_ms))
     });
-    (winners, any_sustained)
+    let failed_guids = failed.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    (winners, any_sustained, failed_guids)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1524,7 +1708,7 @@ async fn verify_candidate_batch_with_goal(
     let net_key = net.network_key.clone();
     let max_bytes = if require_payload { PROBE_BYTES } else { 0 };
     let goal_cancel = std::sync::Arc::new(AtomicBool::new(false));
-    let sem = std::sync::Arc::new(Semaphore::new(STAGE3_PROBE_CONCURRENCY));
+    let sem = probe_semaphore();
     let mut handles = Vec::with_capacity(batch.len());
 
     for cand in batch {
@@ -1537,15 +1721,17 @@ async fn verify_candidate_batch_with_goal(
         let sem_c = sem.clone();
         let cancel_c = goal_cancel.clone();
         handles.push(tokio::spawn(async move {
-            let Ok(_permit) = sem_c.acquire_owned().await else {
+            let Ok(permit) = sem_c.acquire_owned().await else {
                 let _ = tx_c.send(None);
                 return;
             };
             if cancel_c.load(Ordering::Relaxed) {
+                drop(permit);
                 let _ = tx_c.send(None);
                 return;
             }
             let _ = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
                 if cancel_c.load(Ordering::Relaxed) {
                     let _ = tx_c.send(None);
                     return;
@@ -1561,6 +1747,10 @@ async fn verify_candidate_batch_with_goal(
                     return;
                 };
                 let res = lib.probe_outbound(cfg, &url_c, max_bytes, timeout_ms);
+                if cancel_c.load(Ordering::Relaxed) {
+                    let _ = tx_c.send(None);
+                    return;
+                }
                 let passed = if require_payload {
                     res.ok
                         && res.valid_payload
@@ -1740,7 +1930,11 @@ fn commit_winners(
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .clone();
-    let mut verified_list: Vec<ProfileItem> = winners.iter().map(|w| w.profile.clone()).collect();
+    let mut verified_list: Vec<ProfileItem> = winners
+        .iter()
+        .filter(|w| w.speed_bps > 0)
+        .map(|w| w.profile.clone())
+        .collect();
     let mut seen_v: HashSet<String> = verified_list.iter().map(|p| p.guid.clone()).collect();
     for prev in peek_cached_verified(Some(&winner_guid), 12) {
         if !bl.contains(&prev.guid) && seen_v.insert(prev.guid.clone()) {
@@ -1756,7 +1950,7 @@ fn commit_winners(
     {
         let mut hq = hot_backup_queue().lock().unwrap_or_else(|p| p.into_inner());
         hq.clear();
-        for backup in winners.iter().skip(1).take(HOT_BACKUP_MAX) {
+        for backup in winners.iter().skip(1).filter(|b| b.speed_bps > 0).take(HOT_BACKUP_MAX) {
             hq.push(HotBackupEntry {
                 profile: backup.profile.clone(),
                 net_key: net.network_key.clone(),
@@ -1800,30 +1994,32 @@ pub async fn prewarm_hot_backup_queue(
     if !net.has_internet {
         return 0;
     }
+    let prewarm_lock = PREWARM_LOCK.get_or_init(|| Mutex::new(()));
+    let _prewarm_guard = prewarm_lock.lock().await;
     let bl = blacklist_set()
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .clone();
     let now = now_ms();
-    let (existing_valid, queued_guids, needs_refresh) = {
+    let (existing_valid, queued_guids) = {
         let mut hq = hot_backup_queue().lock().unwrap_or_else(|p| p.into_inner());
+        // Drop entries that are already expired OR about to expire inside this prewarm cycle;
+        // keeping near-expiry entries used to fill target_count and made the newly probed
+        // replacements get discarded, leaving the hot-backup queue empty on failover.
         hq.retain(|e| {
-            let expired =
-                e.verified_at_ms <= 0 || now - e.verified_at_ms > HOT_BACKUP_TTL_MS || now < e.verified_at_ms;
+            let expired = e.verified_at_ms <= 0
+                || now < e.verified_at_ms
+                || now - e.verified_at_ms > HOT_BACKUP_TTL_MS - HOT_BACKUP_REFRESH_MARGIN_MS;
             let wrong_net = !net.network_key.is_empty()
                 && !e.net_key.is_empty()
                 && e.net_key != net.network_key;
             let is_active = active_guid == Some(e.profile.guid.as_str());
             !expired && !wrong_net && !is_active && !bl.contains(&e.profile.guid)
         });
-        let expiring_soon = hq
-            .iter()
-            .filter(|e| now - e.verified_at_ms > HOT_BACKUP_TTL_MS - 35_000)
-            .count();
         let q: HashSet<String> = hq.iter().map(|e| e.profile.guid.clone()).collect();
-        (hq.len(), q, expiring_soon > 0)
+        (hq.len(), q)
     };
-    if existing_valid >= target_count && !needs_refresh {
+    if existing_valid >= target_count {
         return existing_valid;
     }
 
@@ -1901,18 +2097,29 @@ pub async fn prewarm_hot_backup_queue(
     }
 
     let verified_at = now_ms();
+    let latest_bl = blacklist_set()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
     let mut hq = hot_backup_queue().lock().unwrap_or_else(|p| p.into_inner());
-    // Re-prune before appending in case a failover/expiry ran while probing.
+    // Re-prune before appending in case a failover/expiry/network change ran while probing.
     hq.retain(|e| {
+        let wrong_net = !net.network_key.is_empty()
+            && !e.net_key.is_empty()
+            && e.net_key != net.network_key;
         e.verified_at_ms > 0
-            && verified_at - e.verified_at_ms <= HOT_BACKUP_TTL_MS
+            && verified_at >= e.verified_at_ms
+            && verified_at - e.verified_at_ms <= HOT_BACKUP_TTL_MS - HOT_BACKUP_REFRESH_MARGIN_MS
             && active_guid != Some(e.profile.guid.as_str())
+            && !wrong_net
+            && !latest_bl.contains(&e.profile.guid)
     });
     for w in winners {
         if hq.len() >= target_count {
             break;
         }
         if active_guid == Some(w.profile.guid.as_str())
+            || latest_bl.contains(&w.profile.guid)
             || hq.iter().any(|e| e.profile.guid == w.profile.guid)
         {
             continue;
@@ -2329,7 +2536,7 @@ async fn select_best_server_for_gaming(
             bind_if,
             8,
             1500,
-            wave_idx > 0,
+            false,
             true,
             STAGE3_TIMEOUT_MS,
         )
@@ -2448,6 +2655,119 @@ async fn select_best_server_for_gaming(
     )))
 }
 
+fn register_wave_failures(
+    failed_guids: &[String],
+    batch: &[CandidatePotential],
+    net_key: &str,
+    physical_online: bool,
+    counts: &mut HashMap<String, u32>,
+    tiers: &mut HashMap<String, TransportTier>,
+) {
+    if failed_guids.is_empty() || !physical_online {
+        return;
+    }
+    for guid in failed_guids {
+        let count = counts.entry(guid.clone()).or_insert(0);
+        *count += 1;
+        if let Some(c) = batch.iter().find(|c| &c.profile.guid == guid) {
+            tiers.insert(guid.clone(), c.tier);
+        }
+        // One CDN timeout/reset must never poison a healthy node; require two independent
+        // failed live checks before blacklisting it for the session.
+        if *count >= 2 {
+            let tier = tiers.get(guid).copied().unwrap_or(TransportTier::MultiProto);
+            record_tier_outcome(net_key, tier, 0, false);
+            blacklist_guid(guid);
+        }
+    }
+}
+
+fn ranked_potentials_from_profiles(
+    pool: &[ProfileItem],
+    net: &PhysicalNetworkInfo,
+    _now: i64,
+) -> Vec<CandidatePotential> {
+    let mut out: Vec<CandidatePotential> = pool
+        .iter()
+        .filter(|p| p.config_type.is_hotaru_supported())
+        .map(|p| {
+            let tier = p.transport_tier();
+            let prebench = extract_prebench_kbps(&p.remarks);
+            let score = compute_candidate_potential_score(
+                p,
+                prebench,
+                tier,
+                net.kind,
+                0,
+                0,
+                0,
+            );
+            CandidatePotential {
+                profile: p.clone(),
+                prebench_kbps: prebench,
+                tier,
+                score,
+                user_rtt_ms: 0,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.profile.guid.cmp(&b.profile.guid))
+    });
+    out
+}
+
+/// Quick PostConnectGate failover picker (no network scan) mirroring Android
+/// `selectNextGateCandidate`: ranks all non-excluded candidates from local signals,
+/// preferring non-blacklisted nodes, and never returns an already-excluded GUID.
+pub fn select_next_gate_candidate(exclude: &HashSet<String>) -> Option<(ProfileItem, i64)> {
+    let net = detect_physical_network();
+    let pool: Vec<ProfileItem> = load_pool_profiles()
+        .into_iter()
+        .filter(|p| !exclude.contains(&p.guid))
+        .collect();
+    if pool.is_empty() {
+        return None;
+    }
+    let bl = blacklist_set()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    let potentials = ranked_potentials_from_profiles(&pool, &net, now_ms());
+    let by_guid: HashMap<&str, &CandidatePotential> = potentials
+        .iter()
+        .map(|c| (c.profile.guid.as_str(), c))
+        .collect();
+    let mut ordered: Vec<String> = Vec::with_capacity(potentials.len());
+    let mut seen: HashSet<String> = HashSet::with_capacity(potentials.len());
+    if let Ok(cached) = last_gate_order().lock() {
+        for g in cached.iter() {
+            if !exclude.contains(g) && by_guid.contains_key(g.as_str()) && seen.insert(g.clone()) {
+                ordered.push(g.clone());
+            }
+        }
+    }
+    for p in &potentials {
+        if !exclude.contains(&p.profile.guid) && seen.insert(p.profile.guid.clone()) {
+            ordered.push(p.profile.guid.clone());
+        }
+    }
+    let shortlist = select_gate_candidates(
+        &ordered,
+        exclude,
+        &bl,
+        GATE_FALLBACK_POOL_SIZE,
+    );
+    let guid = shortlist.first()?;
+    let pick = potentials
+        .iter()
+        .find(|c| &c.profile.guid == guid)?
+        .clone();
+    Some((pick.profile, 0))
+}
+
 pub async fn select_best_server(
     force_rescan: bool,
     bind_if: Option<&str>,
@@ -2487,17 +2807,17 @@ pub async fn select_best_server(
         clear_transient_blocks();
     }
     let total_pool_len = pool.len();
-        let non_blacklisted: Vec<ProfileItem> = {
+    // Never wipe the whole transient blacklist just because fewer than three healthy nodes
+    // remain: that caused PostConnectGate/watchdog failover to cycle the same dead top nodes.
+    // Prefer non-blacklisted nodes and only fall back to the remaining pool when none are left.
+    let non_blacklisted: Vec<ProfileItem> = {
         let bl = blacklist_set().lock().unwrap_or_else(|p| p.into_inner());
         let filtered: Vec<ProfileItem> = pool
             .iter()
             .filter(|p| !bl.contains(&p.guid))
             .cloned()
             .collect();
-        let min_keep = pool.len().min(3);
-        if filtered.len() < min_keep && !pool.is_empty() {
-            drop(bl);
-            clear_transient_blocks();
+        if filtered.is_empty() && !pool.is_empty() {
             pool
         } else {
             filtered
@@ -2586,7 +2906,7 @@ pub async fn select_best_server(
             .collect();
         if !fast_batch.is_empty() && !cancel_flag.load(Ordering::Relaxed) {
             set_connect_stage("speed_test_wave_1");
-            let (fast_winners, fast_sustained) = verify_candidate_batch_two_phase(
+            let (fast_winners, fast_sustained, _fast_failed) = verify_candidate_batch_two_phase(
                 &core_lib,
                 &fast_batch,
                 &net,
@@ -2601,9 +2921,18 @@ pub async fn select_best_server(
             )
             .await;
             if fast_sustained {
-                if let Some(best) = fast_winners.first() {
+                let sustained_winners: Vec<VerifiedCandidate> = fast_winners
+                    .into_iter()
+                    .filter(|w| w.sustained_verified)
+                    .collect();
+                if let Some(best) = sustained_winners.first() {
                     if best.speed_bps >= FAST_PATH_MIN_WIRE_BPS {
-                        return Ok(commit_winners(&fast_winners, net, total_pool_len, true));
+                        return Ok(commit_winners(
+                            &sustained_winners,
+                            net,
+                            total_pool_len,
+                            true,
+                        ));
                     }
                 }
             }
@@ -2613,48 +2942,86 @@ pub async fn select_best_server(
     // Stage 2: Fast single-wave 48-concurrent TCP reachability & smart candidate ranking (~0.3s-1.0s)
     set_connect_stage("tcp_sweep");
     let now = now_ms();
+    let scan_started = Instant::now();
+    let probe_cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let scan_remaining_ms = || {
+        remaining_budget_ms(
+            0,
+            scan_started.elapsed().as_millis() as u64,
+            SCAN_TOTAL_BUDGET_MS,
+        )
+    };
     let ranked = rank_tcp_reachable(&non_blacklisted, &net, now, bind_if_idx).await;
+    if let Ok(mut order) = last_gate_order().lock() {
+        *order = ranked.iter().map(|c| c.profile.guid.clone()).collect();
+    }
 
     let mut attempted = HashSet::new();
     let mut wave1_failed_pool: Vec<CandidatePotential> = Vec::new();
     let mut reserve_winners: Vec<VerifiedCandidate> = Vec::new();
+    let mut scan_failure_counts: HashMap<String, u32> = HashMap::new();
+    let mut scan_failure_tiers: HashMap<String, TransportTier> = HashMap::new();
     let waves = [
-        ("speed_test_wave_1", GOOGLE_CDN_PAYLOAD_URL),
+        ("speed_test_wave_1", CF_PAYLOAD_URL),
         ("speed_test_wave_2", JSDELIVR_PAYLOAD_URL),
-        ("speed_test_wave_3", CF_PAYLOAD_URL),
+        ("speed_test_wave_3", GOOGLE_CDN_PAYLOAD_URL),
     ];
 
     for (stage_name, payload_url) in &waves {
         if cancel_flag.load(Ordering::Relaxed) {
             return Err("Cancelled".to_string());
         }
+        let remaining_scan_ms = scan_remaining_ms();
+        if remaining_scan_ms < minimum_wave_budget_ms(STAGE3_TIMEOUT_MS as u64) {
+            break;
+        }
+        let target_batch = scan_batch_size(
+            probe_cores,
+            remaining_scan_ms,
+            STAGE3_TIMEOUT_MS as u64,
+        );
+        let wave_timeout_ms = remaining_scan_ms
+            .min(STAGE3_TIMEOUT_MS as u64)
+            .clamp(2_500, STAGE3_TIMEOUT_MS as u64) as i32;
         set_connect_stage(stage_name);
+        let bl_now = blacklist_set()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
         let batch = if *stage_name == "speed_test_wave_2" && !wave1_failed_pool.is_empty() {
-            let retry_len = wave1_failed_pool.len().min(STAGE3_CANDIDATES / 2);
-            let retry_slice: Vec<CandidatePotential> =
-                wave1_failed_pool.iter().take(retry_len).cloned().collect();
+            let retry_len = wave1_failed_pool.len().min((target_batch / 2).max(2));
+            let retry_slice: Vec<CandidatePotential> = wave1_failed_pool
+                .iter()
+                .filter(|c| !bl_now.contains(&c.profile.guid))
+                .take(retry_len)
+                .cloned()
+                .collect();
             let retry_set: HashSet<String> =
                 retry_slice.iter().map(|c| c.profile.guid.clone()).collect();
             let remaining: Vec<CandidatePotential> = ranked
                 .iter()
                 .filter(|c| {
-                    !attempted.contains(&c.profile.guid) && !retry_set.contains(&c.profile.guid)
+                    !attempted.contains(&c.profile.guid)
+                        && !retry_set.contains(&c.profile.guid)
+                        && !bl_now.contains(&c.profile.guid)
                 })
                 .cloned()
                 .collect();
             let mut combined = retry_slice;
-            combined.extend(build_stratified_batch(
-                &remaining,
-                STAGE3_CANDIDATES - combined.len(),
-            ));
+            let fresh_target = target_batch.saturating_sub(combined.len()).max(1);
+            combined.extend(build_stratified_batch(&remaining, fresh_target));
             combined
         } else {
             let remaining: Vec<CandidatePotential> = ranked
                 .iter()
-                .filter(|c| !attempted.contains(&c.profile.guid))
+                .filter(|c| {
+                    !attempted.contains(&c.profile.guid) && !bl_now.contains(&c.profile.guid)
+                })
                 .cloned()
                 .collect();
-            build_stratified_batch(&remaining, STAGE3_CANDIDATES)
+            build_stratified_batch(&remaining, target_batch)
         };
         if batch.is_empty() {
             break;
@@ -2669,7 +3036,7 @@ pub async fn select_best_server(
         } else {
             CF_SUSTAINED_URL
         };
-        let (winners, already_sustained) = verify_candidate_batch_two_phase(
+        let (winners, already_sustained, failed_guids) = verify_candidate_batch_two_phase(
             &core_lib,
             &batch,
             &net,
@@ -2679,15 +3046,28 @@ pub async fn select_best_server(
             bind_if,
             6,
             1000,
-            *payload_url != GOOGLE_CDN_PAYLOAD_URL,
-            STAGE3_TIMEOUT_MS,
+            false,
+            wave_timeout_ms,
         )
         .await;
+        register_wave_failures(
+            &failed_guids,
+            &batch,
+            &net.network_key,
+            net.has_internet,
+            &mut scan_failure_counts,
+            &mut scan_failure_tiers,
+        );
         if !winners.is_empty() {
             let confirmed = if already_sustained {
+                // Only candidates that individually passed the 64 KiB sustained phase here;
+                // never let a wave-only burst winner ride along merely because another did.
                 winners
+                    .into_iter()
+                    .filter(|w| w.sustained_verified)
+                    .collect()
             } else {
-                verify_finalists_shootout(winners, &net, payload_url, bind_if, true).await
+                verify_finalists_shootout(winners, &net, payload_url, bind_if, true, true).await
             };
             if !confirmed.is_empty() {
                 let existing: HashSet<String> = reserve_winners
@@ -2704,10 +3084,9 @@ pub async fn select_best_server(
                     .map(|w| w.speed_bps)
                     .max()
                     .unwrap_or(0);
-                let satisfied = (!reserve_winners.is_empty()
-                    && best_bps >= FAST_ENOUGH_FINALIST_WIRE_BPS)
-                    || (best_bps >= MIN_SATISFICING_WIRE_BPS && reserve_winners.len() >= 2)
-                    || (best_bps >= 128_000 && !reserve_winners.is_empty());
+                let satisfied = !reserve_winners.is_empty()
+                    && (best_bps >= FAST_ENOUGH_FINALIST_WIRE_BPS
+                        || (best_bps >= MIN_SATISFICING_WIRE_BPS && reserve_winners.len() >= 2));
                 if satisfied {
                     reserve_winners.sort_by(|a, b| {
                         b.score
@@ -2732,18 +3111,33 @@ pub async fn select_best_server(
         }
     }
 
-    // Focused Deep Sweep Wave: probes 28 more diverse untested nodes if speed target wasn't reached yet
-    {
+    // Focused Deep Sweep Wave: probes more diverse untested nodes if speed target wasn't reached yet
+    let deep_remaining_ms = scan_remaining_ms();
+    if deep_remaining_ms >= minimum_wave_budget_ms(STAGE3_TIMEOUT_MS as u64) {
         if cancel_flag.load(Ordering::Relaxed) {
             return Err("Cancelled".to_string());
         }
         set_connect_stage("speed_test_wave_2");
+        let bl_now = blacklist_set()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
         let remaining: Vec<CandidatePotential> = ranked
             .iter()
-            .filter(|c| !attempted.contains(&c.profile.guid))
+            .filter(|c| {
+                !attempted.contains(&c.profile.guid) && !bl_now.contains(&c.profile.guid)
+            })
             .cloned()
             .collect();
-        let batch = build_stratified_batch(&remaining, STAGE3_DEEP_CANDIDATES);
+        let deep_target = scan_batch_size(
+            probe_cores,
+            deep_remaining_ms,
+            STAGE3_TIMEOUT_MS as u64,
+        );
+        let deep_timeout_ms = deep_remaining_ms
+            .min(STAGE3_TIMEOUT_MS as u64)
+            .clamp(2_500, STAGE3_TIMEOUT_MS as u64) as i32;
+        let batch = build_stratified_batch(&remaining, deep_target);
         if !batch.is_empty() {
             for c in &batch {
                 attempted.insert(c.profile.guid.clone());
@@ -2756,15 +3150,21 @@ pub async fn select_best_server(
                 bind_if,
                 5,
                 2000,
+                false,
                 true,
-                true,
-                STAGE3_TIMEOUT_MS,
+                deep_timeout_ms,
             )
             .await;
             if !winners.is_empty() {
-                let confirmed =
-                    verify_finalists_shootout(winners, &net, JSDELIVR_PAYLOAD_URL, bind_if, true)
-                        .await;
+                let confirmed = verify_finalists_shootout(
+                    winners,
+                    &net,
+                    JSDELIVR_PAYLOAD_URL,
+                    bind_if,
+                    true,
+                    true,
+                )
+                .await;
                 let existing: HashSet<String> = reserve_winners
                     .iter()
                     .map(|w| w.profile.guid.clone())
@@ -2789,19 +3189,35 @@ pub async fn select_best_server(
     }
 
     // CloudRecovery (bound to physical NIC IPv4 if running inside active TUN failover)
-    if !cancel_flag.load(Ordering::Relaxed) {
+    let cloud_remaining_ms = scan_remaining_ms();
+    if !cancel_flag.load(Ordering::Relaxed)
+        && cloud_remaining_ms >= minimum_wave_budget_ms(STAGE3_TIMEOUT_MS as u64)
+    {
         set_connect_stage("cloud_recovery");
-        let _ = refresh_subscription_silently_bounded(true, local_ip, 4500).await;
+        let _ = refresh_subscription_silently_bounded(true, local_ip, 1_500).await;
+        let bl_now = blacklist_set()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
         let fresh_pool: Vec<ProfileItem> = load_pool_profiles()
             .into_iter()
-            .filter(|p| !attempted.contains(&p.guid))
+            .filter(|p| !attempted.contains(&p.guid) && !bl_now.contains(&p.guid))
             .collect();
         if !fresh_pool.is_empty() {
             let fresh_ranked = rank_tcp_reachable(&fresh_pool, &net, now_ms(), bind_if_idx).await;
-            let batch = build_stratified_batch(&fresh_ranked, STAGE3_DEEP_CANDIDATES);
+            let fresh_remaining = scan_remaining_ms();
+            let fresh_target = scan_batch_size(
+                probe_cores,
+                fresh_remaining,
+                STAGE3_TIMEOUT_MS as u64,
+            );
+            let batch = build_stratified_batch(&fresh_ranked, fresh_target);
             for c in &batch {
                 attempted.insert(c.profile.guid.clone());
             }
+            let fresh_timeout_ms = fresh_remaining
+                .min(STAGE3_TIMEOUT_MS as u64)
+                .clamp(2_500, STAGE3_TIMEOUT_MS as u64) as i32;
             let winners = verify_candidate_batch_with_goal(
                 &core_lib,
                 &batch,
@@ -2810,15 +3226,21 @@ pub async fn select_best_server(
                 bind_if,
                 2,
                 900,
+                false,
                 true,
-                true,
-                STAGE3_TIMEOUT_MS,
+                fresh_timeout_ms,
             )
             .await;
             if !winners.is_empty() {
-                let confirmed =
-                    verify_finalists_shootout(winners, &net, JSDELIVR_PAYLOAD_URL, bind_if, true)
-                        .await;
+                let confirmed = verify_finalists_shootout(
+                    winners,
+                    &net,
+                    JSDELIVR_PAYLOAD_URL,
+                    bind_if,
+                    true,
+                    true,
+                )
+                .await;
                 if !confirmed.is_empty() {
                     return Ok(commit_winners(&confirmed, net, fresh_pool.len(), false));
                 }
@@ -2828,20 +3250,33 @@ pub async fn select_best_server(
 
     // Final Connectivity-First Rescue Wave (HTTPS 204): catches heavily throttled ISPs where
     // downloading 32 KiB payloads times out inside probe while real HTTPS tunnels work cleanly.
-    if !cancel_flag.load(Ordering::Relaxed) {
+    let rescue_remaining_ms = scan_remaining_ms();
+    if !cancel_flag.load(Ordering::Relaxed)
+        && rescue_remaining_ms
+            >= minimum_wave_budget_ms(STAGE3_RESCUE_TIMEOUT_MS as u64)
+    {
+        let bl_now = blacklist_set()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
         let mut rescue_pool: Vec<CandidatePotential> = ranked
             .iter()
-            .filter(|c| !attempted.contains(&c.profile.guid))
+            .filter(|c| !attempted.contains(&c.profile.guid) && !bl_now.contains(&c.profile.guid))
             .cloned()
             .collect();
         let mut seen_rescue: HashSet<String> =
             rescue_pool.iter().map(|c| c.profile.guid.clone()).collect();
         for c in &ranked {
-            if seen_rescue.insert(c.profile.guid.clone()) {
+            if !bl_now.contains(&c.profile.guid) && seen_rescue.insert(c.profile.guid.clone()) {
                 rescue_pool.push(c.clone());
             }
         }
-        let rescue_batch = build_stratified_batch(&rescue_pool, STAGE3_RESCUE_CANDIDATES);
+        let rescue_target = scan_batch_size(
+            probe_cores,
+            rescue_remaining_ms,
+            STAGE3_RESCUE_TIMEOUT_MS as u64,
+        );
+        let rescue_batch = build_stratified_batch(&rescue_pool, rescue_target);
         if !rescue_batch.is_empty() {
             let winners = verify_candidate_batch_with_goal(
                 &core_lib,
@@ -2851,19 +3286,68 @@ pub async fn select_best_server(
                 bind_if,
                 1,
                 500,
-                true,
+                false,
                 false,
                 STAGE3_RESCUE_TIMEOUT_MS,
             )
             .await;
             if !winners.is_empty() {
-                let confirmed =
-                    verify_finalists_shootout(winners, &net, JSDELIVR_PAYLOAD_URL, bind_if, true)
-                        .await;
+                // Rescue only proved HTTPS 204; shootout must prove real payload and fail closed.
+                let confirmed = verify_finalists_shootout(
+                    winners,
+                    &net,
+                    JSDELIVR_PAYLOAD_URL,
+                    bind_if,
+                    true,
+                    false,
+                )
+                .await;
                 if !confirmed.is_empty() {
                     return Ok(commit_winners(&confirmed, net, total_pool_len, false));
                 }
             }
+        }
+    }
+
+    // Final gate-delegated fallback: scan probes can be starved by temporary ISP throttling
+    // while a node still works through the real core. Hand a ranked diverse pool (up to 12,
+    // never just the same fixed top-3) to the strict PostConnectGate, which rotates through
+    // untried nodes within a hard budget. Unmeasured picks carry speed_bps=0 and never enter
+    // the measured hot-backup queue, verified list, or warm-winner cache.
+    let bl_all = blacklist_set()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    // Prefer the Stage-1 ranked queue (TCP-reachable + measured RTT first) instead of
+    // re-ranking raw remarks, so dead top-remark nodes cannot crowd out live routes.
+    let ordered: Vec<String> = ranked.iter().map(|c| c.profile.guid.clone()).collect();
+    let shortlist = select_gate_candidates(
+        &ordered,
+        &HashSet::new(),
+        &bl_all,
+        GATE_FALLBACK_POOL_SIZE,
+    );
+    if !shortlist.is_empty() {
+        let by_guid: HashMap<&str, &CandidatePotential> = ranked
+            .iter()
+            .map(|c| (c.profile.guid.as_str(), c))
+            .collect();
+        let winners: Vec<VerifiedCandidate> = shortlist
+            .iter()
+            .filter_map(|guid| by_guid.get(guid.as_str()).map(|c| (*c).clone()))
+            .map(|c| VerifiedCandidate {
+                profile: c.profile,
+                delay_ms: 0,
+                pure_rtt_ms: 0,
+                speed_bps: 0,
+                score: c.score,
+                youtube_ok: false,
+                sustained_verified: false,
+            })
+            .collect();
+        if !winners.is_empty() {
+            set_connect_stage("locking_tunnel");
+            return Ok(commit_winners(&winners, net, total_pool_len, false));
         }
     }
 
@@ -3194,6 +3678,7 @@ mod tests {
             speed_bps: 1_200_000,
             score: 120_000,
             youtube_ok: true,
+            sustained_verified: true,
         };
         upsert_warm_winners(&mut warm, &[cand], "net-x", now);
         assert_eq!(warm.len(), 1);
@@ -3229,6 +3714,85 @@ mod tests {
     }
 
     #[test]
+    fn warm_winner_cache_keeps_top_entries_per_network() {
+        let now = 1_700_000_000_000i64;
+        let mut warm = Vec::new();
+        let mut wifi_winners = Vec::new();
+        for i in 0..WARM_CACHE_MAX {
+            let mut p = create_direct_dpi_profile();
+            p.guid = format!("wifi-{i}");
+            p.server = format!("198.51.100.{}", 10 + i);
+            p.server_port = 443;
+            wifi_winners.push(VerifiedCandidate {
+                profile: p,
+                delay_ms: 90 + i as i64,
+                pure_rtt_ms: 80,
+                speed_bps: 1_000_000 + i as i64 * 100_000,
+                score: 50_000,
+                youtube_ok: true,
+                sustained_verified: true,
+            });
+        }
+        upsert_warm_winners(&mut warm, &wifi_winners, "net-wifi", now);
+        let mut cell = create_direct_dpi_profile();
+        cell.guid = "cell-1".to_string();
+        cell.server = "203.0.113.77".to_string();
+        cell.server_port = 443;
+        upsert_warm_winners(
+            &mut warm,
+            &[VerifiedCandidate {
+                profile: cell,
+                delay_ms: 40,
+                pure_rtt_ms: 35,
+                speed_bps: 9_000_000,
+                score: 90_000,
+                youtube_ok: true,
+                sustained_verified: true,
+            }],
+            "net-cell",
+            now + 1000,
+        );
+        assert_eq!(warm.len(), WARM_CACHE_MAX + 1);
+        let bl = HashSet::new();
+        let wifi_matched = match_warm_cache_guids(
+            &warm,
+            &wifi_winners.iter().map(|w| w.profile.clone()).collect::<Vec<_>>(),
+            "net-wifi",
+            &bl,
+            now + 2000,
+        );
+        assert_eq!(wifi_matched.len(), WARM_CACHE_MAX);
+        assert!(warm.iter().any(|w| w.network == "net-cell"));
+    }
+
+    #[test]
+    fn unblacklist_guid_removes_session_block() {
+        let guid = "unit-unblacklist-guid-1";
+        blacklist_guid(guid);
+        assert!(blacklist_set()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(guid));
+        unblacklist_guid(guid);
+        assert!(!blacklist_set()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(guid));
+    }
+
+    #[test]
+    fn ipv6_server_literals_are_not_treated_as_fragile() {
+        let mut p = crate::config::ProfileItem::new(crate::config::ConfigType::Vless);
+        p.server = "2001:db8::42".to_string();
+        p.server_port = 443;
+        assert!(!p.is_fragile_or_bogus());
+        p.server = "[2001:db8::42]".to_string();
+        assert!(!p.is_fragile_or_bogus());
+        p.server = "example.com:443".to_string();
+        assert!(p.is_fragile_or_bogus());
+    }
+
+    #[test]
     fn shootout_sort_prefers_youtube_reachable_over_faster_youtube_blocked() {
         let mut blocked = create_direct_dpi_profile();
         blocked.guid = "blocked-fast".to_string();
@@ -3242,6 +3806,7 @@ mod tests {
                 speed_bps: 4_000_000,
                 score: 65_000,
                 youtube_ok: false,
+                sustained_verified: true,
             },
             VerifiedCandidate {
                 profile: yt_ok,
@@ -3250,6 +3815,7 @@ mod tests {
                 speed_bps: 1_000_000,
                 score: 25_000,
                 youtube_ok: true,
+                sustained_verified: true,
             },
         ];
         survivors.sort_by(|a, b| {
