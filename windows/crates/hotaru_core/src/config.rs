@@ -202,14 +202,36 @@ impl ProfileItem {
             ConfigType::Wireguard | ConfigType::Masque => TransportTier::WarpDedicated,
             ConfigType::Hysteria2 => TransportTier::Hysteria2,
             _ => {
-                if self.security.as_deref() == Some("reality") {
-                    TransportTier::RealityVision
-                } else if self.network == "xhttp" {
+                if self.network.eq_ignore_ascii_case("xhttp") {
                     TransportTier::Xhttp
-                } else if self.network == "ws" || self.network == "httpupgrade" {
-                    TransportTier::WsTls
-                } else if self.network == "grpc" {
+                } else if self.network.eq_ignore_ascii_case("grpc") {
                     TransportTier::Grpc
+                } else if self
+                    .security
+                    .as_deref()
+                    .map(|s| s.eq_ignore_ascii_case("reality"))
+                    .unwrap_or(false)
+                {
+                    TransportTier::RealityVision
+                } else if self.network.eq_ignore_ascii_case("ws")
+                    || self.network.eq_ignore_ascii_case("httpupgrade")
+                {
+                    TransportTier::WsTls
+                } else if self.config_type == ConfigType::Trojan
+                    && self
+                        .security
+                        .as_deref()
+                        .map(|s| s.eq_ignore_ascii_case("tls"))
+                        .unwrap_or(false)
+                {
+                    TransportTier::WsTls
+                } else if self
+                    .security
+                    .as_deref()
+                    .map(|s| s.eq_ignore_ascii_case("tls"))
+                    .unwrap_or(false)
+                {
+                    TransportTier::WsTls
                 } else {
                     TransportTier::MultiProto
                 }
@@ -230,7 +252,13 @@ impl ProfileItem {
             return true;
         }
         let srv = self.server.trim();
-        if srv.is_empty() || srv.contains(':') || is_excluded_self_host_or_subnet(srv) {
+        // Reject malformed "host:port" strings while keeping valid IPv6 literals
+        // (`2001:db8::1` / `[2001:db8::1]`) selectable.
+        let unbracketed = srv.trim_start_matches('[').trim_end_matches(']');
+        let malformed_host_port = unbracketed.contains(':')
+            && !unbracketed.contains("::")
+            && unbracketed.matches(':').count() == 1;
+        if srv.is_empty() || malformed_host_port || is_excluded_self_host_or_subnet(srv) {
             return true;
         }
         if self.insecure && self.pinned_ca256.as_deref().unwrap_or("").is_empty() {
@@ -576,10 +604,23 @@ pub fn is_clean_harvest_uri(uri: &str) -> bool {
     if lower.contains("v2raynplus") || lower.contains("127.0.0.1") || lower.contains("@[") {
         return false;
     }
+    // V2Ray-Only protocol policy: reject removed protocols (WireGuard/WARP, AmneziaWG, MASQUE, Outline/ssconf)
+    if lower.starts_with("wireguard://")
+        || lower.starts_with("wg://")
+        || lower.starts_with("awg://")
+        || lower.starts_with("masque://")
+        || lower.starts_with("ssconf://")
+        || lower.contains("outline=1")
+    {
+        return false;
+    }
     if lower.contains("security=reality") && lower.contains("allowinsecure=1") {
         return false;
     }
     if let Some(p) = parse_uri(uri) {
+        if matches!(p.config_type, ConfigType::Wireguard | ConfigType::Masque) {
+            return false;
+        }
         if is_excluded_self_host_or_subnet(&p.server) {
             return false;
         }
@@ -1832,7 +1873,9 @@ pub fn build_runtime_config_json_with_split(
 
     let is_gaming = crate::storage::with_state(|s| s.gaming_mode);
     let eff_mtu = if is_gaming { 1340 } else { mtu };
-    let sniff_cfg = if is_gaming {
+    let sniff_cfg = if mode == TunnelMode::Tun {
+        json!({ "enabled": true, "routeOnly": true, "destOverride": ["http", "tls", "quic", "fakedns"] })
+    } else if is_gaming {
         json!({ "enabled": true, "routeOnly": true, "destOverride": ["http", "tls", "quic"] })
     } else {
         json!({ "enabled": true, "destOverride": ["http", "tls", "quic"] })
@@ -1878,8 +1921,16 @@ pub fn build_runtime_config_json_with_split(
     }
 
     // 5-Rule Shield + optional user-selected Per-App Direct Bypass (`process` -> `direct`)
+    // Block ALL inbound udp:443 (QUIC/HTTP3) so browsers/YouTube fall back cleanly to TCP HTTP/2
+    // instead of stalling mid-page on TCP-based V2Ray servers (outbound Hysteria2 QUIC is unaffected).
     let mut rule_list = vec![
         json!({ "type": "field", "outboundTag": "block", "port": "853" }),
+        json!({
+            "type": "field",
+            "outboundTag": "block",
+            "network": "udp",
+            "port": "443"
+        }),
         json!({ "type": "field", "outboundTag": "block", "ip": ["2000::/3"] }),
         json!({ "type": "field", "inboundTag": ["dns-module"], "outboundTag": "proxy" }),
     ];
@@ -1918,12 +1969,16 @@ pub fn build_runtime_config_json_with_split(
         }
     }
 
-    let dns_servers = vec![
+    let mut dns_servers = vec![
+        json!({ "address": "https://1.1.1.1/dns-query" }),
         json!({ "address": "tcp://1.1.1.1" }),
         json!({ "address": "tcp://8.8.8.8" }),
     ];
+    if mode == TunnelMode::Tun {
+        dns_servers.insert(0, json!("fakedns"));
+    }
 
-    let cfg = json!({
+    let mut cfg = json!({
         "stats": {},
         "log": { "loglevel": "warning" },
         "policy": {
@@ -1963,6 +2018,9 @@ pub fn build_runtime_config_json_with_split(
             "servers": dns_servers
         }
     });
+    if mode == TunnelMode::Tun {
+        cfg["fakedns"] = json!([{ "ipPool": "198.18.0.0/15", "poolSize": 65535 }]);
+    }
 
     serde_json::to_string(&cfg).ok().map(Zeroizing::new)
 }
