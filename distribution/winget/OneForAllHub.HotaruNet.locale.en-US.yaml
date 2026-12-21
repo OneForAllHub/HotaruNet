@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 
 PackageIdentifier: OneForAllHub.HotaruNet
-PackageVersion: 2.3.48
+PackageVersion: 2.3.50
 PackageLocale: en-US
 Publisher: OneForAllHub
 PublisherUrl: https://github.com/OneForAllHub
@@ -15,7 +15,7 @@ Description: |-
   HotaruNet is a free, open-source, zero-config anti-censorship VPN client built with Tauri 2 and Xray-core.
   It refreshes the encrypted feed on launch and on every connect, verifies real download bandwidth alongside
   your measured RTT across VLESS REALITY, XHTTP, Hysteria 2, Shadowsocks, VMess, and Trojan, and fails over
-  instantly via hot-backup routes. v2.3.48 fixes probe stall bottlenecks, atomic ReloadCore state, named-pipe
+  instantly via hot-backup routes. v2.3.50 fixes probe stall bottlenecks, atomic ReloadCore state, named-pipe
   IPC concurrency, Hysteria2/VMess/XHTTP parsing, and sustained-throughput watchdog detection across 220+ live nodes.
 Tags:
 - vpn
@@ -32,6 +32,6 @@ Tags:
 - circumvention
 - wintun
 - socks5
-ReleaseNotesUrl: https://github.com/OneForAllHub/HotaruNet/releases/tag/v2.3.48
+ReleaseNotesUrl: https://github.com/OneForAllHub/HotaruNet/releases/tag/v2.3.50
 ManifestType: defaultLocale
 ManifestVersion: 1.6.0
