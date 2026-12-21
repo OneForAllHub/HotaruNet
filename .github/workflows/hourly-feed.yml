@@ -1,0 +1,164 @@
+name: HotaruNet Cloud Hub Feed
+
+# Cloud scanner running server_hub (TCP-first -> Xray 204 -> 256KiB -> Iran multi-ISP check-host -> 2-3x 1MiB + YouTube 204)
+# with AES-256-GCM persistent incremental state & live streaming updates to V2RAYMMSBOT.
+
+# Scheduled execution (30m odd-minute cadence :07/:37 -> 1x/2h full, 30m monitor) runs via
+# TheHunterX/pkg-cache-assets (.github/workflows/sync.yml -> scripts/sync.sh) on public runners.
+# This workflow remains available for manual fallback dispatch only (0 scheduled private minutes).
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Scan mode (full | monitor)'
+        required: false
+        default: 'full'
+        type: choice
+        options:
+          - full
+          - monitor
+      reset_db:
+        description: 'Reset state.db and blacklist before scanning'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hotaru-cloud-hub
+  cancel-in-progress: false
+
+jobs:
+  cloud-hub:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout HotaruNet Hub
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install crypto dependency
+        run: pip install --disable-pip-version-check cryptography
+
+      - name: Install Xray-core
+        env:
+          XRAY_VERSION: v26.11.9
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/xray.zip \
+            "https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/Xray-linux-64.zip"
+          mkdir -p "$HOME/.local/bin"
+          unzip -o -q /tmp/xray.zip -d "$HOME/.local/bin"
+          chmod +x "$HOME/.local/bin/xray"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/xray" version
+
+      - name: Restore state cache fallback
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/node_hub
+            traffic_persist.json
+          key: hotaru-state-${{ github.run_id }}
+          restore-keys: |
+            hotaru-state-
+
+      - name: Restore encrypted state bundle
+        env:
+          HOTARU_PUB_TOKEN: ${{ secrets.HOTARU_PUB_TOKEN || secrets.PUB_TOKEN }}
+          HOTARU_STATE_REPO: ${{ vars.HOTARU_STATE_REPO || 'TheHunterX/node-hub-private' }}
+          HOTARU_STATE_PATH: ${{ vars.HOTARU_STATE_PATH || 'state/hotaru_state.enc' }}
+          HOTARU_STATE_BRANCH: ${{ vars.HOTARU_STATE_BRANCH || 'main' }}
+          HUB_KEY: ${{ secrets.HUB_KEY }}
+        run: |
+          mkdir -p .cache/node_hub
+          python -I server_hub/state_sync.py --pull-github || python -I server_hub/state_sync.py --import-file state/hotaru_state.enc
+
+      - name: Sync bot commands & resolve scan mode
+        id: cmd
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.reset_db }}" = "true" ]; then
+            python -I -c "import sys; sys.path.insert(0, '.'); from pathlib import Path; from server_hub.state_db import StateDB; db = StateDB(Path('.cache/node_hub/state.db')); db.reset_all(); db.close()"
+          fi
+          CMD_JSON=$(python -I server_hub/command_sync.py --pre-run --no-restart --state-db .cache/node_hub/state.db)
+          echo "$CMD_JSON"
+          MODE="${{ inputs.mode }}"
+          if [ "${{ inputs.reset_db }}" = "true" ]; then
+            MODE="full"
+          elif [ -z "$MODE" ]; then
+            HOUR=$(date -u +%H)
+            MINUTE=$(date -u +%M)
+            if [ $((10#$HOUR % 2)) -eq 0 ] && [ $((10#$MINUTE)) -lt 25 ]; then
+              MODE="full"
+            else
+              MODE="monitor"
+            fi
+          fi
+          REQ_MODE=$(python -I -c "import json,sys; d=json.loads(sys.argv[1]); print(d.get('requestedMode','') if (d.get('reset') or d.get('triggered')) else '')" "$CMD_JSON")
+          if [ -n "$REQ_MODE" ] && [ -z "${{ inputs.mode }}" ]; then
+            MODE="$REQ_MODE"
+          fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+
+      - name: Run cloud hub collector
+        id: collect
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+          HUB_KEY: ${{ secrets.HUB_KEY }}
+          HOTARU_FAST_BYTES_PER_SEC: '1000000'
+          HOTARU_RUNNER_LABEL: 'GitHub Actions Cloud Hub (Serverless)'
+        run: |
+          set +e
+          python -I server_hub/collector.py --mode "${{ steps.cmd.outputs.mode }}"
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -ne 0 ]; then
+            echo "::warning::no qualifying nodes this run; keeping the existing feed"
+          fi
+          exit 0
+
+      - name: Publish encrypted feed & purge jsDelivr
+        if: steps.collect.outputs.exit_code == '0'
+        env:
+          HOTARU_PUB_TOKEN: ${{ secrets.HOTARU_PUB_TOKEN || secrets.PUB_TOKEN }}
+          HOTARU_PUB_REPO: ${{ vars.HOTARU_PUB_REPO || 'TheHunterX/pkg-cache-assets' }}
+          HOTARU_PUB_PATH: ${{ vars.HOTARU_PUB_PATH || 'a/d1114ef87b4558dd.dat' }}
+          HOTARU_PUB_BRANCH: ${{ vars.HOTARU_PUB_BRANCH || 'main' }}
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          PUB_OUT=$(python -I publish_hotaru_feed.py)
+          echo "$PUB_OUT"
+          if echo "$PUB_OUT" | grep -q "^published "; then
+            PUB_REPO="${HOTARU_PUB_REPO:-TheHunterX/pkg-cache-assets}"
+            PUB_PATH="${HOTARU_PUB_PATH:-a/d1114ef87b4558dd.dat}"
+            PUB_BRANCH="${HOTARU_PUB_BRANCH:-main}"
+            curl -fsS -m 15 "https://purge.jsdelivr.net/gh/${PUB_REPO}@${PUB_BRANCH}/${PUB_PATH}" || true
+            curl -fsS -m 15 "https://purge.jsdelivr.net/gh/${PUB_REPO}/${PUB_PATH}" || true
+            python -I server_hub/tg_reporter.py tgcloud_sources.json .cache/node_hub/data/meta.json || true
+          fi
+
+      - name: Supabase telemetry keepalive & persist state
+        if: always()
+        env:
+          HOTARU_PUB_TOKEN: ${{ secrets.HOTARU_PUB_TOKEN || secrets.PUB_TOKEN }}
+          HOTARU_STATE_REPO: ${{ vars.HOTARU_STATE_REPO || 'TheHunterX/node-hub-private' }}
+          HOTARU_STATE_PATH: ${{ vars.HOTARU_STATE_PATH || 'state/hotaru_state.enc' }}
+          HOTARU_STATE_BRANCH: ${{ vars.HOTARU_STATE_BRANCH || 'main' }}
+          HUB_KEY: ${{ secrets.HUB_KEY }}
+          TELEMETRY_KEEPALIVE_URL: ${{ secrets.TELEMETRY_KEEPALIVE_URL }}
+        run: |
+          if [ -n "${TELEMETRY_KEEPALIVE_URL:-}" ]; then
+            curl -fsS -m 15 "$TELEMETRY_KEEPALIVE_URL" || true
+          fi
+          python -I server_hub/state_sync.py --push-github || true
