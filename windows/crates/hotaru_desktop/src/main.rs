@@ -27,7 +27,6 @@ struct TrayHandles {
 struct AppState {
     engine: Arc<HotaruEngine>,
     tray: Arc<std::sync::Mutex<Option<TrayHandles>>>,
-    speedtest_cancel: std::sync::Mutex<Option<(Arc<std::sync::atomic::AtomicBool>, tokio::task::AbortHandle)>>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -245,49 +244,6 @@ impl From<IpcStatusSnapshot> for UiStatusView {
             active_country: s.active_country,
             error_message: s.error_message,
         }
-    }
-}
-
-#[tauri::command]
-async fn start_speedtest(
-    state: State<'_, AppState>,
-    app: tauri::AppHandle,
-) -> Result<(), String> {
-    let snap = state.engine.snapshot().await;
-    if !snap.is_running {
-        return Err("NOT_CONNECTED".to_string());
-    }
-    let http_port = if snap.http_port > 0 {
-        snap.http_port
-    } else {
-        state.engine.active_http_port()
-    };
-
-    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let cancel_task = cancel.clone();
-    let handle = tokio::spawn(async move {
-        hotaru_core::speedtest::run_tunnel_speedtest(http_port, cancel_task, |progress| {
-            let _ = app.emit("speedtest-progress", progress);
-        })
-        .await;
-    });
-    {
-        let mut guard = state.speedtest_cancel.lock().unwrap();
-        if let Some((prev_flag, prev_abort)) = guard.take() {
-            prev_flag.store(true, std::sync::atomic::Ordering::Relaxed);
-            prev_abort.abort();
-        }
-        *guard = Some((cancel, handle.abort_handle()));
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn cancel_speedtest(state: State<'_, AppState>) {
-    let mut guard = state.speedtest_cancel.lock().unwrap();
-    if let Some((prev_flag, prev_abort)) = guard.take() {
-        prev_flag.store(true, std::sync::atomic::Ordering::Relaxed);
-        prev_abort.abort();
     }
 }
 
@@ -588,8 +544,22 @@ fn is_autostart_enabled() -> bool {
 }
 
 #[cfg(not(windows))]
+fn linux_autostart_file() -> std::path::PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
+        });
+    base.join("autostart").join("hotarunet.desktop")
+}
+
+#[cfg(not(windows))]
 fn is_autostart_enabled() -> bool {
-    false
+    let path = linux_autostart_file();
+    std::fs::read_to_string(path)
+        .map(|text| !text.contains("Hidden=true") && text.contains("Exec="))
+        .unwrap_or(false)
 }
 
 #[cfg(windows)]
@@ -662,8 +632,26 @@ fn set_autostart_enabled(enable: bool) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn set_autostart_enabled(_enable: bool) -> Result<(), String> {
-    Ok(())
+fn set_autostart_enabled(enable: bool) -> Result<(), String> {
+    let path = linux_autostart_file();
+    if !enable {
+        return match std::fs::remove_file(&path) {
+            Ok(_) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("Failed to remove autostart entry: {e}")),
+        };
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("Failed to create autostart directory: {e}"))?;
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe_s = exe.to_string_lossy().replace('"', "\\\"");
+    let content = format!(
+        "[Desktop Entry]\nType=Application\nName=HotaruNet\nComment=HotaruNet VPN Client\nExec=\"{exe_s}\" --minimized\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    );
+    std::fs::write(&path, content)
+        .map_err(|e| format!("Failed to write autostart entry: {e}"))
 }
 
 #[cfg(windows)]
@@ -741,8 +729,19 @@ fn open_url_in_browser(url: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-fn open_url_in_browser(_url: &str) -> bool {
-    false
+fn open_url_in_browser(url: &str) -> bool {
+    if !url.starts_with("https://") && !url.starts_with("http://") && !url.starts_with("tg://") {
+        return false;
+    }
+    match std::process::Command::new("xdg-open")
+        .arg(url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(_) => true,
+        Err(_) => false,
+    }
 }
 
 #[cfg(windows)]
@@ -789,7 +788,22 @@ fn ensure_single_instance() -> bool {
 
 #[cfg(not(windows))]
 fn ensure_single_instance() -> bool {
-    true
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::sync::OnceLock;
+    static INSTANCE_GUARD: OnceLock<UnixListener> = OnceLock::new();
+    let path = std::env::temp_dir().join("hotarunet-desktop-single-v1.sock");
+    if UnixStream::connect(&path).is_ok() {
+        // Existing instance is alive and listening.
+        return false;
+    }
+    let _ = std::fs::remove_file(&path);
+    match UnixListener::bind(&path) {
+        Ok(listener) => {
+            let _ = INSTANCE_GUARD.set(listener);
+            true
+        }
+        Err(_) => true,
+    }
 }
 
 fn is_likely_domestic_windows_app(exe_or_name: &str) -> bool {
@@ -1294,11 +1308,8 @@ fn main() {
         .manage(AppState {
             engine: engine.clone(),
             tray: tray_slot.clone(),
-            speedtest_cancel: std::sync::Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
-            start_speedtest,
-            cancel_speedtest,
             get_settings,
             get_status,
             toggle_connection,
