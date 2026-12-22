@@ -90,13 +90,13 @@ MAX_HY2_IN_FEED = int(os.environ.get("HOTARU_MAX_HY2_IN_FEED", "20"))
 MAX_PER_ROOT_DOMAIN = int(os.environ.get("HOTARU_MAX_PER_ROOT_DOMAIN", "2"))
 MAX_SCREEN_CANDIDATES_HEALTHY = int(os.environ.get("HOTARU_SCREEN_LIMIT_HEALTHY", "320"))
 IS_CLOUD_RUNNER = os.environ.get("GITHUB_ACTIONS", "").lower() == "true" or (os.cpu_count() or 2) >= 4
-FETCH_WORKERS = int(os.environ.get("HOTARU_FETCH_WORKERS", "12"))
+FETCH_WORKERS = int(os.environ.get("HOTARU_FETCH_WORKERS", "8"))
 TCP_SCAN_CONCURRENCY = int(
-    os.environ.get("HOTARU_TCP_CONCURRENCY", str(120 if IS_WINDOWS else (96 if IS_CLOUD_RUNNER else 160)))
+    os.environ.get("HOTARU_TCP_CONCURRENCY", str(96 if IS_WINDOWS else (64 if IS_CLOUD_RUNNER else 120)))
 )
 MAX_NEW_TCP_PROBES_PER_RUN = int(os.environ.get("HOTARU_MAX_NEW_TCP_PROBES", "2200"))
-XRAY_204_WORKERS = int(os.environ.get("HOTARU_204_WORKERS", str(40 if IS_CLOUD_RUNNER else 32)))
-SPEED_SCREEN_WORKERS = int(os.environ.get("HOTARU_SCREEN_WORKERS", str(12 if IS_CLOUD_RUNNER else 10)))
+XRAY_204_WORKERS = int(os.environ.get("HOTARU_204_WORKERS", str(24 if IS_CLOUD_RUNNER else 24)))
+SPEED_SCREEN_WORKERS = int(os.environ.get("HOTARU_SCREEN_WORKERS", str(8 if IS_CLOUD_RUNNER else 8)))
 IRAN_CHECK_WORKERS = int(os.environ.get("HOTARU_IRAN_WORKERS", "2"))
 FINALIST_WORKERS = int(os.environ.get("HOTARU_FINALIST_WORKERS", "4"))
 
@@ -612,7 +612,7 @@ def verify_iran_reachability_batch(
     check_iran: bool = True,
     target_pass: int = IRAN_TARGET_PASS,
     max_workers: int = IRAN_CHECK_WORKERS,
-    min_pace_sec: float = 0.75,
+    min_pace_sec: float = 0.85,
     on_progress=None,
 ):
     """Verify Iran reachability concurrently via Globalping IR + check-host.net, /24 fail-skip, and target early-stop."""
