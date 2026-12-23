@@ -71,12 +71,12 @@ UA_HTTP = {
     "Accept-Encoding": "gzip, deflate",
 }
 MOBILE_FEED_LIMIT = 400
-XRAY_204_LIMIT = int(os.environ.get("HOTARU_204_LIMIT", "2400"))
+XRAY_204_LIMIT = int(os.environ.get("HOTARU_204_LIMIT", "3200"))
 XRAY_204_BATCH_SIZE = int(os.environ.get("HOTARU_204_BATCH_SIZE", "160"))
-XRAY_204_TARGET_PASS = int(os.environ.get("HOTARU_204_TARGET_PASS", "360"))
-SCREEN_TARGET_PASS = int(os.environ.get("HOTARU_SCREEN_TARGET_PASS", "160"))
-MAX_FINALISTS = int(os.environ.get("HOTARU_MAX_FINALISTS", "250"))
-IRAN_TARGET_PASS = int(os.environ.get("HOTARU_IRAN_TARGET_PASS", "120"))
+XRAY_204_TARGET_PASS = int(os.environ.get("HOTARU_204_TARGET_PASS", "650"))
+SCREEN_TARGET_PASS = int(os.environ.get("HOTARU_SCREEN_TARGET_PASS", "320"))
+MAX_FINALISTS = int(os.environ.get("HOTARU_MAX_FINALISTS", "350"))
+IRAN_TARGET_PASS = int(os.environ.get("HOTARU_IRAN_TARGET_PASS", "260"))
 SCREEN_DEADLINE_SEC = float(os.environ.get("HOTARU_SCREEN_DEADLINE_SEC", "4.2"))
 SCREEN_MIN_BYTES_PER_SEC = int(
     os.environ.get("HOTARU_SCREEN_BYTES_PER_SEC", str(min(500000, max(100000, int(FAST_BYTES_PER_SEC * 0.8)))))
@@ -90,13 +90,13 @@ MAX_HY2_IN_FEED = int(os.environ.get("HOTARU_MAX_HY2_IN_FEED", "20"))
 MAX_PER_ROOT_DOMAIN = int(os.environ.get("HOTARU_MAX_PER_ROOT_DOMAIN", "2"))
 STANDARD_TLS_PORTS = frozenset({443, 8443, 2053, 2083, 2087, 2096})
 MAX_PER_NON_STANDARD_PORT = int(os.environ.get("HOTARU_MAX_PER_NON_STD_PORT", "3"))
-MAX_SCREEN_CANDIDATES_HEALTHY = int(os.environ.get("HOTARU_SCREEN_LIMIT_HEALTHY", "320"))
+MAX_SCREEN_CANDIDATES_HEALTHY = int(os.environ.get("HOTARU_SCREEN_LIMIT_HEALTHY", "520"))
 IS_CLOUD_RUNNER = os.environ.get("GITHUB_ACTIONS", "").lower() == "true" or (os.cpu_count() or 2) >= 4
 FETCH_WORKERS = int(os.environ.get("HOTARU_FETCH_WORKERS", "8"))
 TCP_SCAN_CONCURRENCY = int(
     os.environ.get("HOTARU_TCP_CONCURRENCY", str(96 if IS_WINDOWS else (64 if IS_CLOUD_RUNNER else 120)))
 )
-MAX_NEW_TCP_PROBES_PER_RUN = int(os.environ.get("HOTARU_MAX_NEW_TCP_PROBES", "2200"))
+MAX_NEW_TCP_PROBES_PER_RUN = int(os.environ.get("HOTARU_MAX_NEW_TCP_PROBES", "3600"))
 XRAY_204_WORKERS = int(os.environ.get("HOTARU_204_WORKERS", str(24 if IS_CLOUD_RUNNER else 24)))
 SPEED_SCREEN_WORKERS = int(os.environ.get("HOTARU_SCREEN_WORKERS", str(8 if IS_CLOUD_RUNNER else 8)))
 IRAN_CHECK_WORKERS = int(os.environ.get("HOTARU_IRAN_WORKERS", "2"))
