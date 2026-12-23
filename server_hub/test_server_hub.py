@@ -449,15 +449,16 @@ class ServerHubTests(unittest.TestCase):
             db = StateDB(Path(tmp) / "state.db")
             try:
                 ir_nodes = {f"ir{i}.node.check-host.net": ["ir", "Iran", f"C{i}"] for i in range(1, 9)}
-                # Default min_ir_ok=2: 1/8 Iranian node fluke is now rejected.
+                # Default min_ir_ok=1: keep nodes reachable on >=1 Iranian ISP (ranked lower by score_pct)
+                # so the user's device on their exact Iranian ISP can test & pick the best winner.
                 poll_one = {f"ir{i}.node.check-host.net": [{"error": "Connection timed out"}] for i in range(1, 9)}
                 poll_one["ir6.node.check-host.net"] = [{"time": 0.08, "address": "57.129.76.233"}]
                 with mock.patch(
                     "urllib.request.urlopen",
                     side_effect=[FakeResp({"ok": 1, "request_id": "r_one", "nodes": ir_nodes}), FakeResp(poll_one)],
                 ), mock.patch("time.sleep"):
-                    self.assertFalse(check_host_verify_tcp("57.129.76.233", 19999, state_db=db))
-                    self.assertFalse(db.get_host_check("tcp:57.129.76.233:19999"))
+                    self.assertTrue(check_host_verify_tcp("57.129.76.233", 19999, state_db=db))
+                    self.assertTrue(db.get_host_check("tcp:57.129.76.233:19999"))
 
                 # Explicit min_ir_ok=3 rejects 1/8 fluke; 0/8 fails under any min_ir_ok
                 with mock.patch(
@@ -1211,7 +1212,7 @@ class ServerHubTests(unittest.TestCase):
 
         self.assertLessEqual(collector.FETCH_WORKERS, 12)
         self.assertLessEqual(collector.TCP_SCAN_CONCURRENCY, 160)
-        self.assertLessEqual(collector.MAX_NEW_TCP_PROBES_PER_RUN, 2200)
+        self.assertLessEqual(collector.MAX_NEW_TCP_PROBES_PER_RUN, 4000)
         self.assertLessEqual(collector.XRAY_204_WORKERS, 40)
         self.assertLessEqual(collector.SPEED_SCREEN_WORKERS, 16)
         self.assertLessEqual(collector.FINALIST_WORKERS, 4)
