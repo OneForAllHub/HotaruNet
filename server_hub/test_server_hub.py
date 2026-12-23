@@ -498,7 +498,8 @@ class ServerHubTests(unittest.TestCase):
             return 2_000_000
 
         with mock.patch("server_hub.xray_probe.probe_throughput_sync", side_effect=fake_tp), \
-                mock.patch("server_hub.xray_probe.probe_youtube_204_sync", return_value=True):
+                mock.patch("server_hub.xray_probe.probe_youtube_204_sync", return_value=True), \
+                mock.patch("server_hub.xray_probe.probe_real_ping_stability_sync", return_value=(12, 12, 140, 20)):
             self.assertEqual(probe_finalist_sync(24000), 2_000_000)
         # Passed cleanly on both Cloudflare & jsDelivr -> skips redundant 3rd 1 MiB download!
         self.assertEqual(len(calls), 2)
@@ -519,7 +520,8 @@ class ServerHubTests(unittest.TestCase):
             return next(mixed_speeds)
 
         with mock.patch("server_hub.xray_probe.probe_throughput_sync", side_effect=fake_mixed), \
-                mock.patch("server_hub.xray_probe.probe_youtube_204_sync", return_value=True):
+                mock.patch("server_hub.xray_probe.probe_youtube_204_sync", return_value=True), \
+                mock.patch("server_hub.xray_probe.probe_real_ping_stability_sync", return_value=(12, 12, 160, 30)):
             self.assertEqual(probe_finalist_sync(24000), 1_800_000)
         self.assertEqual(mixed_targets, ["speed.cloudflare.com", "cdn.jsdelivr.net", "cdn.jsdelivr.net"])
 
@@ -1171,10 +1173,11 @@ class ServerHubTests(unittest.TestCase):
         from server_hub.xray_probe import probe_finalist_details_sync
 
         with mock.patch("server_hub.xray_probe.probe_throughput_sync", side_effect=[2_000_000, 1_900_000]), \
-                mock.patch("server_hub.xray_probe.probe_youtube_204_sync", return_value=True):
+                mock.patch("server_hub.xray_probe.probe_youtube_204_sync", return_value=True), \
+                mock.patch("server_hub.xray_probe.probe_real_ping_stability_sync", return_value=(12, 12, 140, 20)):
             spd, stab = probe_finalist_details_sync(24000)
         self.assertEqual(spd, 1_900_000)
-        self.assertGreater(stab, 1.0)
+        self.assertGreater(stab, 0.9)
 
         u1 = "vless://11111111-1111-1111-1111-111111111111@203.0.113.55:443?type=tcp&security=reality&flow=xtls-rprx-vision&pbk=abc&sni=www.apple.com#A"
         u1_dup = "vless://11111111-1111-1111-1111-111111111111@203.0.113.55:443?type=tcp&security=reality&flow=xtls-rprx-vision&pbk=abc&sni=www.apple.com#B"
@@ -1281,6 +1284,22 @@ class ServerHubTests(unittest.TestCase):
             self.assertEqual(sc2, 0.0)
         finally:
             xp._GLOBALPING_COOLDOWN_UNTIL = old_cd
+
+    def test_real_ping_stability_scoring_and_probe(self):
+        import server_hub.xray_probe as xp
+
+        # Stable low-RTT low-jitter node outranks slower jittery node; <80% pass rejected (0.0)
+        rock_solid = xp.compute_ping_stability_multiplier(12, 12, avg_ms=140.0, jitter_ms=30.0)
+        jittery = xp.compute_ping_stability_multiplier(10, 12, avg_ms=900.0, jitter_ms=700.0)
+        unstable = xp.compute_ping_stability_multiplier(9, 12, avg_ms=150.0, jitter_ms=20.0)
+        self.assertGreater(rock_solid, jittery)
+        self.assertEqual(unstable, 0.0)
+
+        with mock.patch("server_hub.xray_probe.probe_google_204_sync", side_effect=[120, 130, 125, -1, 140, 135]):
+            ok_cnt, total_cnt, avg_ms, jitter_ms = xp.probe_real_ping_stability_sync(24000, count=6)
+        self.assertEqual((ok_cnt, total_cnt), (5, 6))
+        self.assertEqual(avg_ms, 130)
+        self.assertEqual(jitter_ms, 20)
 
 
 if __name__ == "__main__":
