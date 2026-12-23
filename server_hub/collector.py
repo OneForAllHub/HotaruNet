@@ -101,6 +101,7 @@ XRAY_204_WORKERS = int(os.environ.get("HOTARU_204_WORKERS", str(24 if IS_CLOUD_R
 SPEED_SCREEN_WORKERS = int(os.environ.get("HOTARU_SCREEN_WORKERS", str(8 if IS_CLOUD_RUNNER else 8)))
 IRAN_CHECK_WORKERS = int(os.environ.get("HOTARU_IRAN_WORKERS", "2"))
 FINALIST_WORKERS = int(os.environ.get("HOTARU_FINALIST_WORKERS", "4"))
+ENABLE_GLOBALPING_FILTER = os.environ.get("HOTARU_ENABLE_GLOBALPING_FILTER", "0").strip().lower() in ("1", "true", "yes")
 
 
 def normalize_raw_url(url: str) -> str:
@@ -1200,12 +1201,11 @@ def run_collection(root_dir: Path, state_db_path: Path, output_dir: Path, source
             state_db.record_outcomes(slow_outcomes)
         stage_timings["speed_screen"] = round(time.monotonic() - t_st, 2)
 
-        # Stage 3d: Iran reachability check (Globalping IR eyeball + check-host.net hybrid)
+        # Stage 3d: Optional Iran Globalping filter (disabled by default — replaced by 12x consecutive Real-Ping stability in Stage 3e)
         t_st = time.monotonic()
         screened_new.sort(key=lambda x: (x[3], -x[2]), reverse=True)
         iran_passed_new = []
         if screened_new:
-            reporter.update(stage="iran_check", progressPct=77, speedScreened=len(screened_new), note="Checking Iran reachability (Globalping + check-host)...")
             sub24_counts = Counter(subnet24(it[1][1]) for it in surviving_active)
             iran_targets = []
             for it in interleave_diverse_prefixes(screened_new, keep_order=True):
@@ -1217,22 +1217,36 @@ def run_collection(root_dir: Path, state_db_path: Path, output_dir: Path, source
                 if len(iran_targets) >= MAX_FINALISTS:
                     break
 
-            def on_iran_prog(done, total, passed):
-                reporter.update(
-                    progressPct=77 + int(8 * done / max(1, total)),
-                    iranPassed=passed,
-                )
+            if ENABLE_GLOBALPING_FILTER:
+                reporter.update(stage="iran_check", progressPct=77, speedScreened=len(screened_new), note="Checking Iran reachability (Globalping + check-host)...")
 
-            iran_passed_new, iran_fail_outcomes, iran_dead = verify_iran_reachability_batch(
-                iran_targets,
-                state_db,
-                check_iran=check_iran,
-                target_pass=IRAN_TARGET_PASS,
-                max_workers=IRAN_CHECK_WORKERS,
-                on_progress=on_iran_prog,
-            )
-            dead_added += iran_dead
-            state_db.record_outcomes(iran_fail_outcomes)
+                def on_iran_prog(done, total, passed):
+                    reporter.update(
+                        progressPct=77 + int(8 * done / max(1, total)),
+                        iranPassed=passed,
+                    )
+
+                iran_passed_new, iran_fail_outcomes, iran_dead = verify_iran_reachability_batch(
+                    iran_targets,
+                    state_db,
+                    check_iran=check_iran,
+                    target_pass=IRAN_TARGET_PASS,
+                    max_workers=IRAN_CHECK_WORKERS,
+                    on_progress=on_iran_prog,
+                )
+                dead_added += iran_dead
+                state_db.record_outcomes(iran_fail_outcomes)
+            else:
+                # Globalping hard filter removed: pass all diverse 1+ MB/s candidates straight
+                # into Stage 3e (dual 1 MiB + YouTube + 12x consecutive Real-Ping stability check).
+                iran_passed_new = [(u, p, gms, spd, 1.0) for (u, p, gms, spd) in iran_targets]
+                reporter.update(
+                    stage="iran_check",
+                    progressPct=85,
+                    speedScreened=len(screened_new),
+                    iranPassed=len(iran_passed_new),
+                    note=f"Globalping filter disabled — running 12x Real-Ping stability on {len(iran_passed_new)} candidates...",
+                )
         stage_timings["iran_check"] = round(time.monotonic() - t_st, 2)
 
         # Stage 3e: 2-3x 1MiB (early exit on 2/2 or 0/2) + YouTube 204 finalist qualification
@@ -1267,7 +1281,7 @@ def run_collection(root_dir: Path, state_db_path: Path, output_dir: Path, source
                     if ch in passed_batch:
                         win = passed_batch[ch]
                         ir_sc = ir_score_by_hash.get(ch, 1.0)
-                        stab_mult = max(0.85, win[4]) if win[4] > 0 else 1.0
+                        stab_mult = max(0.35, win[4]) if win[4] > 0 else 1.0
                         rtt_factor = 1.0 / (1.0 + max(0.0, float(gms) - 80.0) / 1400.0)
                         rank_score = (
                             float(win[3])
