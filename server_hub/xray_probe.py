@@ -49,7 +49,7 @@ MIN_PAYLOAD_BYTES = 256 * 1024
 MAX_PAYLOAD_BYTES = 512 * 1024
 FINAL_PAYLOAD_BYTES = 1024 * 1024
 FAST_BYTES_PER_SEC = int(os.environ.get("HOTARU_FAST_BYTES_PER_SEC", "1000000"))
-MIN_IR_OK = int(os.environ.get("HOTARU_MIN_IR_OK", "2"))
+MIN_IR_OK = int(os.environ.get("HOTARU_MIN_IR_OK", "1"))
 
 PAYLOAD_HOSTS = (
     ("speed.cloudflare.com", "/__down?bytes=1048576"),
@@ -1402,8 +1402,8 @@ def globalping_verify_iran(host: str, port: int | None, proto: str = "tcp", time
                             or (isinstance(timings, list) and any(isinstance(t, dict) and t.get("rtt") is not None for t in timings))
                         ):
                             ok_cnt += 1
-            needed = 2 if len(results) >= 2 else 1
-            if ok_cnt >= needed and (ok_cnt / max(1, finished_cnt)) >= 0.65:
+            needed = 1
+            if ok_cnt >= needed:
                 score_pct = max(1, min(100, int(round(100.0 * ok_cnt / max(1, finished_cnt)))))
                 return (True, score_pct / 100.0) if return_score else True
             if poll_data.get("status") != "in-progress" or (results and finished_cnt == len(results)):
