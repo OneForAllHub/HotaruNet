@@ -999,8 +999,47 @@ def qualify_samples(samples):
     return sorted(speed for _, speed in fast)[-2]
 
 
+STABILITY_PROBES = int(os.environ.get("HOTARU_STABILITY_PROBES", "12"))
+STABILITY_MIN_PASS_RATIO = float(os.environ.get("HOTARU_STABILITY_MIN_PASS_RATIO", "0.80"))
+STABILITY_PROBE_TIMEOUT_SEC = float(os.environ.get("HOTARU_STABILITY_PROBE_TIMEOUT_SEC", "2.5"))
+
+
+def compute_ping_stability_multiplier(ok_count: int, total: int, avg_ms: float, jitter_ms: float) -> float:
+    """Score a node from 10-20 consecutive real-ping 204 checks (success rate + low delay + low jitter)."""
+    if total <= 0 or ok_count <= 0:
+        return 0.0
+    ratio = ok_count / float(total)
+    if ratio < STABILITY_MIN_PASS_RATIO:
+        return 0.0
+    rtt_factor = 1.0 / (1.0 + max(0.0, avg_ms - 80.0) / 1000.0)
+    jitter_factor = 1.0 / (1.0 + max(0.0, jitter_ms) / 800.0)
+    return round(ratio * (0.65 + 0.35 * rtt_factor) * (0.75 + 0.25 * jitter_factor), 4)
+
+
+def probe_real_ping_stability_sync(
+    port: int,
+    count: int = STABILITY_PROBES,
+    timeout: float = STABILITY_PROBE_TIMEOUT_SEC,
+) -> tuple[int, int, int, int]:
+    """Run consecutive real-ping HTTPS 204 checks through Xray.
+
+    Returns (ok_count, total, avg_rtt_ms, jitter_ms).
+    """
+    n = max(1, int(count))
+    rtts: list[int] = []
+    for _ in range(n):
+        ms = probe_google_204_sync(port, timeout=timeout)
+        if ms > 0:
+            rtts.append(int(ms))
+    if not rtts:
+        return 0, n, 0, 0
+    avg_ms = int(sum(rtts) / len(rtts))
+    jitter_ms = int(max(rtts) - min(rtts)) if len(rtts) > 1 else 0
+    return len(rtts), n, avg_ms, jitter_ms
+
+
 def probe_finalist_details_sync(port: int) -> tuple[int, float]:
-    """Probe two distinct CDNs (1 MiB each) and return (qualified_bps, stability_multiplier)."""
+    """Probe two distinct CDNs (1 MiB each), YouTube 204, and 12x consecutive real-ping stability."""
     s0_target = PAYLOAD_HOSTS[0]
     s0_speed = probe_throughput_sync(port, payload_bytes=FINAL_PAYLOAD_BYTES, target=s0_target)
     s1_target = PAYLOAD_HOSTS[1]
@@ -1016,7 +1055,11 @@ def probe_finalist_details_sync(port: int) -> tuple[int, float]:
         return 0, 0.0
     if not probe_youtube_204_sync(port):
         return 0, 0.0
-    return speed, compute_sample_stability(samples)
+    ok_cnt, total_cnt, avg_ping_ms, jitter_ms = probe_real_ping_stability_sync(port)
+    ping_stab = compute_ping_stability_multiplier(ok_cnt, total_cnt, float(avg_ping_ms), float(jitter_ms))
+    if ping_stab <= 0.0:
+        return 0, 0.0
+    return speed, compute_sample_stability(samples) * ping_stab
 
 
 def probe_finalist_sync(port: int) -> int:
