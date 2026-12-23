@@ -88,6 +88,8 @@ MONITOR_204_TOP = int(os.environ.get("HOTARU_MONITOR_204_TOP", "80"))
 MONITOR_204_TTL_SEC = int(os.environ.get("HOTARU_MONITOR_204_TTL_SEC", str(35 * 60)))
 MAX_HY2_IN_FEED = int(os.environ.get("HOTARU_MAX_HY2_IN_FEED", "20"))
 MAX_PER_ROOT_DOMAIN = int(os.environ.get("HOTARU_MAX_PER_ROOT_DOMAIN", "2"))
+STANDARD_TLS_PORTS = frozenset({443, 8443, 2053, 2083, 2087, 2096})
+MAX_PER_NON_STANDARD_PORT = int(os.environ.get("HOTARU_MAX_PER_NON_STD_PORT", "3"))
 MAX_SCREEN_CANDIDATES_HEALTHY = int(os.environ.get("HOTARU_SCREEN_LIMIT_HEALTHY", "320"))
 IS_CLOUD_RUNNER = os.environ.get("GITHUB_ACTIONS", "").lower() == "true" or (os.cpu_count() or 2) >= 4
 FETCH_WORKERS = int(os.environ.get("HOTARU_FETCH_WORKERS", "8"))
@@ -436,6 +438,7 @@ def select_diverse_final_nodes(combined, limit: int = MOBILE_FEED_LIMIT):
     used_sub24 = set()
     root_counts = Counter()
     proto_counts = Counter()
+    non_std_port_counts = Counter()
     for it in ranked:
         p = it[1]
         if not _is_public_feed_worthy(p):
@@ -443,7 +446,10 @@ def select_diverse_final_nodes(combined, limit: int = MOBILE_FEED_LIMIT):
         ident = full_identity(it[0])
         if ident in seen_identities:
             continue
-        proto, host, _port, _, _rel, net, _sec, _ = p
+        proto, host, port, _, _rel, net, _sec, _ = p
+        port_i = int(port or 0)
+        if port_i not in STANDARD_TLS_PORTS and non_std_port_counts[port_i] >= MAX_PER_NON_STANDARD_PORT:
+            continue
         s24 = subnet24(host)
         if s24 in used_sub24:
             continue
@@ -458,6 +464,8 @@ def select_diverse_final_nodes(combined, limit: int = MOBILE_FEED_LIMIT):
             continue
         seen_identities.add(ident)
         used_sub24.add(s24)
+        if port_i not in STANDARD_TLS_PORTS:
+            non_std_port_counts[port_i] += 1
         if rdom:
             root_counts[rdom] += 1
         if proto == "hysteria2":
