@@ -3361,6 +3361,377 @@ pub async fn select_best_server(
     )
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Startup 0%→100% Network Scan, Staged Multi-Variant Probing & Last-Resort Fallback
+// Ported from Android `HotaruSmartEngine.kt` for Windows & Linux parity.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const STAGED_PAYLOAD_STEPS: [(i32, i32); 3] = [
+    (131_072, 5_000), // Stage 1: 128 KiB (avoids cold TLS false-0)
+    (262_144, 6_000), // Stage 2: 256 KiB
+    (524_288, 7_500), // Stage 3: 512 KiB (sustained streaming throughput)
+];
+const PHASE2_MAX_NODES: usize = 12;
+const PHASE2_CONCURRENCY: usize = 4;
+const PHASE2_MAX_WALL_MS: u64 = 40_000;
+const FALLBACK_MIN_FREE_BYTES: i32 = 65_536;
+const FALLBACK_GUID: &str = "hotaru-last-resort-fallback";
+const FALLBACK_B64_XOR: &str = "LDY/KSlgdXVtPz5uPjxoY3c5a29pd25tamx3O2xiaXdtPzliPmM+OWw4b2oaaWt0b2x0bXRoaW1gaGpiaWU/NDkoIyouMzU0ZzQ1ND98PDY1LWciLjYpdygqKCJ3LDMpMzU0fCk/OS8oMy4jZyg/OzYzLiN8KTQzZy0tLXQ3MzkoNSk1PC50OTU3fDwqZzkyKDU3P3wqODFnPCIvNjtsDyxpKR87GwoeIzYUOBxqNClsYihtLSMzLzgpNW0pC287CCkLMXwpMz5naG05azk/Pm18LiMqP2cuOSp5EjUuOygvHDs2Njg7OTE=";
+
+#[derive(Debug, Clone, Default)]
+struct StartupScanState {
+    scan_percent: u8,
+    scan_running: bool,
+    scan_done: bool,
+    healthy_count: usize,
+    using_fallback: bool,
+    net_key: String,
+    winner: Option<SelectionResult>,
+}
+
+static STARTUP_SCAN_STATE: OnceLock<std::sync::Mutex<StartupScanState>> = OnceLock::new();
+static STARTUP_SCAN_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn startup_scan_state() -> &'static std::sync::Mutex<StartupScanState> {
+    STARTUP_SCAN_STATE.get_or_init(|| std::sync::Mutex::new(StartupScanState::default()))
+}
+
+fn update_startup_progress(percent: u8, healthy_count: Option<usize>) {
+    if let Ok(mut st) = startup_scan_state().lock() {
+        st.scan_percent = percent.min(100);
+        if let Some(h) = healthy_count {
+            st.healthy_count = h;
+        }
+    }
+}
+
+pub fn current_startup_scan_status() -> (u8, bool, bool, usize) {
+    startup_scan_state()
+        .lock()
+        .map(|s| (s.scan_percent, s.scan_running, s.scan_done, s.healthy_count))
+        .unwrap_or((0, false, false, 0))
+}
+
+pub fn peek_ready_startup_winner(net_key: &str) -> Option<SelectionResult> {
+    let st = startup_scan_state().lock().ok()?;
+    if !st.scan_done || st.scan_running {
+        return None;
+    }
+    if !net_key.is_empty() && !st.net_key.is_empty() && st.net_key != net_key {
+        return None;
+    }
+    st.winner.clone()
+}
+
+pub fn decode_last_resort_fallback_uri() -> Option<Zeroizing<String>> {
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    let raw = STANDARD.decode(FALLBACK_B64_XOR.as_bytes()).ok()?;
+    let decoded: Vec<u8> = raw.into_iter().map(|b| b ^ 0x5A).collect();
+    let uri = String::from_utf8(decoded).ok()?;
+    Some(Zeroizing::new(uri))
+}
+
+/// Builds the private last-resort fallback profile (capped server-side at 400 KB/s per client IP).
+/// Never published in the public GitHub feed and never logged.
+pub fn build_last_resort_fallback_profile() -> Option<ProfileItem> {
+    let uri = decode_last_resort_fallback_uri()?;
+    let mut prof = parse_uri(&uri)?;
+    prof.guid = FALLBACK_GUID.to_string();
+    prof.remarks = "🇩🇪 Emergency Fallback".to_string();
+    Some(prof)
+}
+
+#[derive(Debug, Clone)]
+pub struct StagedProbeResult {
+    pub profile: ProfileItem,
+    pub variant: String,
+    pub total_bytes: i32,
+    pub elapsed_ms: i64,
+    pub stages_passed: usize,
+    pub avg_kbps: i64,
+    pub stable_ok: bool,
+    pub youtube_ok: bool,
+}
+
+fn build_fingerprint_variants(base: &ProfileItem) -> Vec<(String, ProfileItem)> {
+    let is_tls_or_reality = base
+        .security
+        .as_deref()
+        .map(|s| s.eq_ignore_ascii_case("tls") || s.eq_ignore_ascii_case("reality"))
+        .unwrap_or(false);
+    let mut out = vec![("default".to_string(), base.clone())];
+    if is_tls_or_reality {
+        let mut r = base.clone();
+        r.fingerprint = Some("random".to_string());
+        out.push(("fp=random".to_string(), r));
+        let mut e = base.clone();
+        e.fingerprint = Some("edge".to_string());
+        out.push(("fp=edge".to_string(), e));
+    }
+    out
+}
+
+fn rank_staged_results(results: &mut [StagedProbeResult]) {
+    results.sort_by(|a, b| {
+        b.stable_ok
+            .cmp(&a.stable_ok)
+            .then_with(|| b.stages_passed.cmp(&a.stages_passed))
+            .then_with(|| b.avg_kbps.cmp(&a.avg_kbps))
+            .then_with(|| b.total_bytes.cmp(&a.total_bytes))
+            .then_with(|| b.youtube_ok.cmp(&a.youtube_ok))
+            .then_with(|| a.elapsed_ms.cmp(&b.elapsed_ms))
+    });
+}
+
+fn run_staged_probe_sync(
+    lib: &CoreLibrary,
+    profile: &ProfileItem,
+    variant: &str,
+    bind_if: Option<&str>,
+) -> StagedProbeResult {
+    let Some(cfg) = build_probe_config_json(profile, bind_if) else {
+        return StagedProbeResult {
+            profile: profile.clone(),
+            variant: variant.to_string(),
+            total_bytes: 0,
+            elapsed_ms: 0,
+            stages_passed: 0,
+            avg_kbps: 0,
+            stable_ok: false,
+            youtube_ok: false,
+        };
+    };
+    let mut total_bytes: i32 = 0;
+    let mut total_elapsed_ms: i64 = 0;
+    let mut stages_passed: usize = 0;
+    for (target_bytes, timeout_ms) in STAGED_PAYLOAD_STEPS {
+        let url = format!("https://speed.cloudflare.com/__down?bytes={target_bytes}");
+        let res = lib.probe_outbound(cfg.clone(), &url, target_bytes, timeout_ms);
+        total_bytes = total_bytes.saturating_add(res.bytes.max(0));
+        total_elapsed_ms = total_elapsed_ms.saturating_add(res.elapsed_ms.max(1));
+        if res.ok && res.valid_payload && res.bytes >= (target_bytes * 9) / 10 {
+            stages_passed += 1;
+        } else {
+            break;
+        }
+    }
+    let youtube_ok = if total_bytes > 0 {
+        let yt = lib.probe_outbound(
+            cfg,
+            "https://www.youtube.com/generate_204",
+            0,
+            2_500,
+        );
+        yt.ok && yt.elapsed_ms > 0
+    } else {
+        false
+    };
+    let avg_kbps = if total_elapsed_ms > 0 {
+        ((total_bytes as i64) * 1000 / total_elapsed_ms) / 1024
+    } else {
+        0
+    };
+    let stable_ok = stages_passed == STAGED_PAYLOAD_STEPS.len() && avg_kbps >= 64 && youtube_ok;
+    StagedProbeResult {
+        profile: profile.clone(),
+        variant: variant.to_string(),
+        total_bytes,
+        elapsed_ms: total_elapsed_ms,
+        stages_passed,
+        avg_kbps,
+        stable_ok,
+        youtube_ok,
+    }
+}
+
+/// Runs the startup 0%→100% network scan (cross-platform Windows & Linux):
+/// - Phase 1 (5%→48%): Feed refresh + parallel TCP reachability sweep.
+/// - Phase 2 (48%→98%): 4-thread staged download (128 KB → 256 KB → 512 KB, 5s/6s/7.5s)
+///   with `default` / `fp=random` / `fp=edge` variants + `youtube.com/generate_204` check.
+/// - Last-Resort Fallback: Only if NO free node passes >= 64 KB, arms the private fallback
+///   server (`31.56.7.237:2083`, capped server-side at 400 KB/s per client IP).
+pub async fn run_startup_network_scan(force: bool, bind_if: Option<&str>) -> Option<SelectionResult> {
+    let lock = STARTUP_SCAN_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard = lock.lock().await;
+
+    let net = detect_physical_network();
+    if !force {
+        if let Ok(st) = startup_scan_state().lock() {
+            if st.scan_done && st.net_key == net.network_key && st.winner.is_some() {
+                return st.winner.clone();
+            }
+        }
+    }
+
+    {
+        if let Ok(mut st) = startup_scan_state().lock() {
+            st.scan_running = true;
+            st.scan_done = false;
+            st.scan_percent = 5;
+            st.healthy_count = 0;
+            st.using_fallback = false;
+            st.net_key = net.network_key.clone();
+            st.winner = None;
+        }
+    }
+
+    let local_ip = net.local_ipv4.map(std::net::IpAddr::V4);
+    let _ = refresh_subscription_silently_bounded(true, local_ip, 5_000).await;
+    update_startup_progress(15, None);
+
+    let pool = load_pool_profiles();
+    let total_pool_len = pool.len();
+    if pool.is_empty() {
+        let fb_res = build_last_resort_fallback_profile().map(|fb| SelectionResult {
+            winner: fb,
+            delay_ms: 0,
+            speed_bps: 0,
+            network: net.clone(),
+            pool_count: 0,
+            warm_hit: false,
+        });
+        if let Ok(mut st) = startup_scan_state().lock() {
+            st.scan_percent = 100;
+            st.scan_running = false;
+            st.scan_done = true;
+            st.using_fallback = fb_res.is_some();
+            st.winner = fb_res.clone();
+        }
+        return fb_res;
+    }
+
+    let bind_if_idx = if bind_if.is_some() { net.if_index } else { 0 };
+    let ranked = rank_tcp_reachable(&pool, &net, now_ms(), bind_if_idx).await;
+    let shortlist = build_stratified_batch(&ranked, PHASE2_MAX_NODES);
+    update_startup_progress(48, None);
+
+    let mut results: Vec<StagedProbeResult> = Vec::new();
+    let shortlist_len = shortlist.len().max(1);
+    let sem = Arc::new(Semaphore::new(PHASE2_CONCURRENCY));
+    let completed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let healthy = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let deadline = Instant::now() + Duration::from_millis(PHASE2_MAX_WALL_MS);
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Option<StagedProbeResult>>();
+    let mut handles = Vec::with_capacity(shortlist.len());
+    for cand in shortlist {
+        let sem_c = sem.clone();
+        let tx_c = tx.clone();
+        let completed_c = completed.clone();
+        let healthy_c = healthy.clone();
+        let bind_c = bind_if.map(String::from);
+        let lib_opt = CoreLibrary::global().ok();
+        handles.push(tokio::spawn(async move {
+            let Ok(_permit) = sem_c.acquire_owned().await else {
+                let _ = tx_c.send(None);
+                return;
+            };
+            if Instant::now() >= deadline {
+                let _ = tx_c.send(None);
+                return;
+            }
+            let best_var = tokio::task::spawn_blocking(move || {
+                let lib = lib_opt?;
+                let variants = build_fingerprint_variants(&cand.profile);
+                let mut per_node = Vec::with_capacity(variants.len());
+                for (label, prof) in variants {
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                    let r = run_staged_probe_sync(&lib, &prof, &label, bind_c.as_deref());
+                    let done_early = r.stable_ok && r.avg_kbps >= 512;
+                    per_node.push(r);
+                    if done_early {
+                        break;
+                    }
+                }
+                rank_staged_results(&mut per_node);
+                per_node.into_iter().next()
+            })
+            .await
+            .ok()
+            .flatten();
+
+            if let Some(ref r) = best_var {
+                if r.total_bytes >= FALLBACK_MIN_FREE_BYTES {
+                    healthy_c.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            let done_n = completed_c.fetch_add(1, Ordering::Relaxed) + 1;
+            let pct = 48u8.saturating_add(((done_n * 50) / shortlist_len).min(50) as u8);
+            update_startup_progress(pct, Some(healthy_c.load(Ordering::Relaxed)));
+            let _ = tx_c.send(best_var);
+        }));
+    }
+    drop(tx);
+
+    while let Ok(Some(msg)) = tokio::time::timeout_at(
+        tokio::time::Instant::from_std(deadline),
+        rx.recv(),
+    )
+    .await
+    {
+        if let Some(r) = msg {
+            results.push(r);
+        }
+    }
+    for h in handles {
+        h.abort();
+    }
+
+    rank_staged_results(&mut results);
+    let passing: Vec<StagedProbeResult> = results
+        .into_iter()
+        .filter(|r| r.total_bytes >= FALLBACK_MIN_FREE_BYTES)
+        .collect();
+
+    let (selection, used_fb) = if !passing.is_empty() {
+        let verified: Vec<VerifiedCandidate> = passing
+            .iter()
+            .map(|r| {
+                let speed_bps = r.avg_kbps * 1024;
+                VerifiedCandidate {
+                    profile: r.profile.clone(),
+                    delay_ms: (r.elapsed_ms / r.stages_passed.max(1) as i64).max(1),
+                    pure_rtt_ms: 0,
+                    speed_bps,
+                    score: if r.stable_ok { 100_000 } else { 50_000 } + r.avg_kbps,
+                    youtube_ok: r.youtube_ok,
+                    sustained_verified: r.stable_ok,
+                }
+            })
+            .collect();
+        let sel = commit_winners(&verified, net.clone(), total_pool_len, true);
+        (Some(sel), false)
+    } else if let Some(fb) = build_last_resort_fallback_profile() {
+        (
+            Some(SelectionResult {
+                winner: fb,
+                delay_ms: 0,
+                speed_bps: 0,
+                network: net.clone(),
+                pool_count: total_pool_len,
+                warm_hit: true,
+            }),
+            true,
+        )
+    } else {
+        (None, false)
+    };
+
+    if let Ok(mut st) = startup_scan_state().lock() {
+        st.scan_percent = 100;
+        st.scan_running = false;
+        st.scan_done = true;
+        st.healthy_count = passing.len();
+        st.using_fallback = used_fb;
+        st.net_key = net.network_key;
+        st.winner = selection.clone();
+    }
+    selection
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3826,5 +4197,62 @@ mod tests {
                 .then_with(|| a.delay_ms.cmp(&b.delay_ms))
         });
         assert_eq!(survivors[0].profile.guid, "yt-ok");
+    }
+
+    #[test]
+    fn last_resort_fallback_decodes_cleanly_without_exposing_uri() {
+        let fb = build_last_resort_fallback_profile()
+            .expect("private last-resort fallback must decode and parse cleanly");
+        assert_eq!(fb.guid, FALLBACK_GUID);
+        assert_eq!(fb.config_type, ConfigType::Vless);
+        assert_eq!(fb.server_port, 2083);
+        assert_eq!(fb.security.as_deref(), Some("reality"));
+    }
+
+    #[test]
+    fn build_fingerprint_variants_includes_random_and_edge_for_tls_and_reality() {
+        let mut p = crate::config::ProfileItem::new(ConfigType::Vless);
+        p.security = Some("reality".to_string());
+        let vars = build_fingerprint_variants(&p);
+        let labels: Vec<&str> = vars.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(labels, vec!["default", "fp=random", "fp=edge"]);
+        assert_eq!(vars[1].1.fingerprint.as_deref(), Some("random"));
+        assert_eq!(vars[2].1.fingerprint.as_deref(), Some("edge"));
+
+        let mut plain = crate::config::ProfileItem::new(ConfigType::Shadowsocks);
+        plain.security = None;
+        let pvars = build_fingerprint_variants(&plain);
+        assert_eq!(pvars.len(), 1);
+        assert_eq!(pvars[0].0, "default");
+    }
+
+    #[test]
+    fn rank_staged_results_prefers_stable_and_youtube_ok() {
+        let p = create_direct_dpi_profile();
+        let mut list = vec![
+            StagedProbeResult {
+                profile: p.clone(),
+                variant: "default".to_string(),
+                total_bytes: 524_288,
+                elapsed_ms: 800,
+                stages_passed: 2,
+                avg_kbps: 640,
+                stable_ok: false,
+                youtube_ok: false,
+            },
+            StagedProbeResult {
+                profile: p,
+                variant: "fp=random".to_string(),
+                total_bytes: 917_504,
+                elapsed_ms: 2_400,
+                stages_passed: 3,
+                avg_kbps: 373,
+                stable_ok: true,
+                youtube_ok: true,
+            },
+        ];
+        rank_staged_results(&mut list);
+        assert_eq!(list[0].variant, "fp=random");
+        assert!(list[0].stable_ok);
     }
 }

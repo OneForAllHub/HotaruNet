@@ -79,6 +79,14 @@ pub struct IpcStatusSnapshot {
     #[serde(default)]
     pub connected_users_updated_at_ms: u64,
     pub ping_ms: i64,
+    #[serde(default)]
+    pub scan_percent: u8,
+    #[serde(default)]
+    pub scan_running: bool,
+    #[serde(default)]
+    pub scan_done: bool,
+    #[serde(default)]
+    pub healthy_count: usize,
     pub error_message: Option<String>,
 }
 

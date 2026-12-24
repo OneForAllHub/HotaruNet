@@ -58,6 +58,11 @@
           </svg>
           <span class="orb-label" id="orbLabel">CONNECT</span>
 
+          <div class="orb-scan-wrap hidden" id="orbScanWrap">
+            <span class="orb-scan-pct" id="orbScanPct" dir="ltr">0%</span>
+            <span class="orb-scan-lock" id="orbScanLock">LOCKED</span>
+          </div>
+
           <div class="orb-mascot-wrap hidden" id="orbMascotWrap">
             <img id="orbMascotGif" class="orb-mascot-gif" src="assets/stage1_sync.gif" alt="Connecting Stage" />
             <span class="orb-stage-badge" id="orbStageBadge" dir="ltr">1/4 • SYNC</span>
@@ -83,6 +88,9 @@
       <!-- Idle hint / Connected timer & traffic -->
       <div class="hero-sub" id="heroSubIdle">
         <span id="idleHint">Click once for autonomous fastest connection</span>
+        <div class="scan-progress-track hidden" id="scanProgressTrack" dir="ltr">
+          <div class="scan-progress-fill" id="scanProgressFill" style="width: 0%"></div>
+        </div>
       </div>
 
       <div class="hero-sub hidden" id="heroSubConnected">

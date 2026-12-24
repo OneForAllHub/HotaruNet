@@ -206,6 +206,10 @@ struct UiStatusView {
     connected_users: u64,
     connected_users_updated_at_ms: u64,
     active_country: String,
+    scan_percent: u8,
+    scan_running: bool,
+    scan_done: bool,
+    healthy_count: usize,
     error_message: Option<String>,
 }
 
@@ -242,6 +246,10 @@ impl From<IpcStatusSnapshot> for UiStatusView {
             connected_users: s.connected_users,
             connected_users_updated_at_ms: s.connected_users_updated_at_ms,
             active_country: s.active_country,
+            scan_percent: s.scan_percent,
+            scan_running: s.scan_running,
+            scan_done: s.scan_done,
+            healthy_count: s.healthy_count,
             error_message: s.error_message,
         }
     }
@@ -474,6 +482,15 @@ fn resolve_preferred_external_url(url: &str, tg_scheme_registered: bool) -> Stri
 #[tauri::command]
 async fn refresh_feed() -> Result<usize, String> {
     Ok(hotaru_core::smart_engine::refresh_subscription_silently(true).await)
+}
+
+#[tauri::command]
+async fn start_startup_scan(force: Option<bool>) -> Result<(), String> {
+    let f = force.unwrap_or(false);
+    tokio::spawn(async move {
+        let _ = hotaru_core::smart_engine::run_startup_network_scan(f, None).await;
+    });
+    Ok(())
 }
 
 #[tauri::command]
@@ -1326,6 +1343,7 @@ fn main() {
             mark_security_notice_shown,
             check_update,
             refresh_feed,
+            start_startup_scan,
             open_external_url,
         ])
         .setup(move |app| {
@@ -1337,6 +1355,9 @@ fn main() {
 
             tauri::async_runtime::spawn(async move {
                 warmup_engine.silent_warmup().await;
+                if !warmup_engine.is_active_sync() {
+                    let _ = hotaru_core::smart_engine::run_startup_network_scan(false, None).await;
+                }
                 loop {
                     // While connected, refresh through SOCKS more often so the live
                     // figure moves smoothly; when idle, Iran usually blocks the

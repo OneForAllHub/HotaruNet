@@ -20,7 +20,7 @@ import (
 	corefilesystem "github.com/xtls/xray-core/common/platform/filesystem"
 	"github.com/xtls/xray-core/common/serial"
 	core "github.com/xtls/xray-core/core"
-	corestats "github.com/xtls/xray-core/features/stats"
+	corestats "github.com/xtls/xray-core/app/stats"
 	coreserial "github.com/xtls/xray-core/infra/conf/serial"
 	_ "github.com/xtls/xray-core/main/distro/all"
 )
@@ -33,7 +33,7 @@ const (
 type HotaruManager struct {
 	mu           sync.Mutex
 	instance     *core.Instance
-	statsManager corestats.Manager
+	statsManager *corestats.Instance
 	assetDir     string
 	lastErr      string
 	running      bool
@@ -118,9 +118,7 @@ func (m *HotaruManager) startCoreLocked(configJSON string, baseUp uint64, baseDo
 		return errors.New(m.lastErr)
 	}
 
-	if sm, ok := inst.GetFeature(corestats.ManagerType()).(corestats.Manager); ok {
-		m.statsManager = sm
-	}
+	m.statsManager = inst.Stats
 	m.instance = inst
 	m.running = true
 	return nil

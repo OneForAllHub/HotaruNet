@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "HotaruNet",
-  "version": "2.3.49",
+  "version": "2.3.51",
   "identifier": "com.hotarunet.windows",
   "build": {
     "frontendDist": "ui"

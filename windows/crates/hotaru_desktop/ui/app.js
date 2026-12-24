@@ -125,6 +125,9 @@
       orbConnect: "CONNECT",
       orbOptimizing: "OPTIMIZING",
       orbConnected: "CONNECTED",
+      orbScanLocked: "LOCKED",
+      scanReadyPrefix: "Scanning best stable server",
+      scanUnlockSuffix: "Connect unlocks at 100%",
       idleHint: "Click once for autonomous fastest connection",
       idleHintNoProxy: "No Proxy mode: starts local tunnel only (manual app setup)",
       scanningHint: "Running 4-stage robot optimization...",
@@ -232,6 +235,9 @@
       orbConnect: "اتصال",
       orbOptimizing: "انتخاب خودکار",
       orbConnected: "قطع اتصال",
+      orbScanLocked: "قفل تا ۱۰۰٪",
+      scanReadyPrefix: "در حال اسکن بهترین سرور پایدار",
+      scanUnlockSuffix: "اتصال در ۱۰۰٪ فعال می‌شود",
       idleHint: "برای انتخاب خودکار سریع‌ترین سرور کلیک کنید",
       idleHintNoProxy: "حالت بدون پروکسی: فقط سرویس فعال می‌شود بدون تغییر پروکسی ویندوز",
       scanningHint: "آپدیت نودها و تست سرعت واقعی...",
@@ -360,6 +366,10 @@
     socks_port: 10808,
     http_port: 10809,
     ping_ms: 0,
+    scan_percent: 0,
+    scan_running: false,
+    scan_done: false,
+    healthy_count: 0,
     network_summary_en: "Auto Network • MTU 1380",
     network_summary_fa: "شبکه خودکار • MTU 1380",
     mtu: 1380,
@@ -444,23 +454,41 @@
 
     const isRunning = status.is_running;
     const isOpt = !isRunning && (status.is_optimizing || toggleBusy);
+    const scanPct = Math.max(0, Math.min(100, Number(status.scan_percent || 0)));
+    const isScanLocked = !isRunning && !isOpt && (!status.scan_done || scanPct < 100);
     const mode = status.mode || settings.tunnel_mode || "system_proxy";
     const isNoProxy = mode === "no_proxy";
 
     const statusPill = el("statusPill");
     statusPill.classList.toggle("connected", isRunning);
-    statusPill.classList.toggle("optimizing", isOpt);
+    statusPill.classList.toggle("optimizing", isOpt || isScanLocked);
     const pingSuffix = isRunning && status.ping_ms > 0 ? ` • ${status.ping_ms}ms` : "";
     el("statusText").textContent = isRunning
       ? `${isNoProxy ? t.connectedNoProxy : t.connected}${pingSuffix}`
       : isOpt
       ? t.optimizing
+      : isScanLocked
+      ? `${t.scanReadyPrefix} (${isFa ? toPersianDigits(scanPct) + "٪" : scanPct + "%"})`
       : t.ready;
 
     const orbBtn = el("btnConnect");
     orbBtn.classList.toggle("connected", isRunning);
     orbBtn.classList.toggle("optimizing", isOpt);
+    orbBtn.classList.toggle("scan-locked", isScanLocked);
+    orbBtn.disabled = isScanLocked;
     el("orbLabel").textContent = isRunning ? t.orbConnected : isOpt ? t.orbOptimizing : t.orbConnect;
+
+    const scanWrap = el("orbScanWrap");
+    if (scanWrap) {
+      scanWrap.classList.toggle("hidden", !isScanLocked);
+      el("orbScanPct").textContent = isFa ? `${toPersianDigits(scanPct)}٪` : `${scanPct}%`;
+      el("orbScanLock").textContent = t.orbScanLocked;
+    }
+    const scanTrack = el("scanProgressTrack");
+    if (scanTrack) {
+      scanTrack.classList.toggle("hidden", !isScanLocked);
+      el("scanProgressFill").style.width = `${scanPct}%`;
+    }
 
     // Animated stage robot GIF inside orb & 4-stage card below orb
     const mascotWrap = el("orbMascotWrap");
@@ -578,7 +606,9 @@
         el("heroSubIdle").classList.add("hidden");
       } else {
         el("heroSubIdle").classList.remove("hidden");
-        el("idleHint").textContent = settings.gaming_mode
+        el("idleHint").textContent = isScanLocked
+          ? `${t.scanReadyPrefix} (${isFa ? toPersianDigits(scanPct) + "٪" : scanPct + "%"}) • ${t.scanUnlockSuffix}`
+          : settings.gaming_mode
           ? t.gamingIdleHint
           : isNoProxy
           ? t.idleHintNoProxy
@@ -765,8 +795,9 @@
 
   function scheduleNextPoll() {
     if (pollTimer) clearTimeout(pollTimer);
-    const fastMode = !status.is_running && (status.is_optimizing || toggleBusy);
-    pollTimer = setTimeout(refreshStatus, fastMode ? 220 : 800);
+    const scanPending = !status.is_running && (!status.scan_done || Number(status.scan_percent || 0) < 100);
+    const fastMode = !status.is_running && (status.is_optimizing || toggleBusy || scanPending);
+    pollTimer = setTimeout(refreshStatus, fastMode ? 260 : 800);
   }
 
   async function refreshStatus() {
@@ -818,6 +849,8 @@
   }
 
   el("btnConnect").addEventListener("click", async () => {
+    const isScanLocked = !status.is_running && !status.is_optimizing && (!status.scan_done || Number(status.scan_percent || 0) < 100);
+    if (isScanLocked) return;
     const now = Date.now();
     if (now - lastToggleClickMs < 350) return;
     lastToggleClickMs = now;

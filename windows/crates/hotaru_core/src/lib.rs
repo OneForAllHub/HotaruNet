@@ -30,9 +30,9 @@ use crate::ipc::IpcStatusSnapshot;
 use crate::network::detect_physical_network;
 use crate::proxy_win::{disable_system_proxy, enable_system_proxy, recover_if_dirty};
 use crate::smart_engine::{
-    blacklist_guid, current_connect_stage, current_pool_count, peek_cached_verified,
-    refresh_subscription_silently, reverify_candidates_for_failover, select_best_server,
-    set_connect_stage,
+    blacklist_guid, current_connect_stage, current_pool_count, current_startup_scan_status,
+    peek_cached_verified, peek_ready_startup_winner, refresh_subscription_silently,
+    reverify_candidates_for_failover, select_best_server, set_connect_stage,
 };
 use crate::storage::{mutate_state, with_state, SplitTunnelMode, TunnelMode};
 use crate::telemetry::{current_effective_count, current_online_updated_at_ms, refresh_stats, send_leave, set_self_connected};
@@ -455,6 +455,8 @@ impl HotaruEngine {
             (net.mtu, net.summary_en, net.summary_fa)
         };
 
+        let (scan_percent, scan_running, scan_done, healthy_count) = current_startup_scan_status();
+
         IpcStatusSnapshot {
             state: state.to_string(),
             mode,
@@ -476,6 +478,10 @@ impl HotaruEngine {
             connected_users: current_effective_count(),
             connected_users_updated_at_ms: current_online_updated_at_ms(),
             ping_ms: *self.last_ping_ms.lock().unwrap(),
+            scan_percent,
+            scan_running,
+            scan_done,
+            healthy_count,
             error_message: err,
         }
     }
@@ -794,16 +800,19 @@ impl HotaruEngine {
             None
         };
 
-        let sel = match select_best_server(force_rescan, bind_if.as_deref(), &self.cancel_flag).await
-        {
-            Ok(s) => s,
-            Err(e) => {
-                if !self.cancel_flag.load(Ordering::SeqCst)
-                    && self.op_epoch.load(Ordering::SeqCst) == my_epoch
-                {
-                    *self.last_error.lock().unwrap() = Some(e.clone());
+        let sel = if let Some(ready) = peek_ready_startup_winner(&net_info.network_key) {
+            ready
+        } else {
+            match select_best_server(force_rescan, bind_if.as_deref(), &self.cancel_flag).await {
+                Ok(s) => s,
+                Err(e) => {
+                    if !self.cancel_flag.load(Ordering::SeqCst)
+                        && self.op_epoch.load(Ordering::SeqCst) == my_epoch
+                    {
+                        *self.last_error.lock().unwrap() = Some(e.clone());
+                    }
+                    return Err(e);
                 }
-                return Err(e);
             }
         };
 
