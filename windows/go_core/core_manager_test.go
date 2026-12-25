@@ -5,9 +5,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	coreserial "github.com/xtls/xray-core/infra/conf/serial"
 )
 
 func minimalFreedomConfig(port int) string {
@@ -112,5 +115,45 @@ func TestProbeOutboundTwoPhaseReusesSingleTCPConnection(t *testing.T) {
 	}
 	if got := connCount.Load(); got != 1 {
 		t.Fatalf("expected HTTP keep-alive reuse with 1 TCP connection, got %d", got)
+	}
+}
+
+func TestLoadFlatOutboundConfigsAllProtocols(t *testing.T) {
+	cases := []struct {
+		name string
+		json string
+	}{
+		{
+			name: "vless-flat",
+			json: `{"outbounds":[{"tag":"proxy","protocol":"vless","settings":{"address":"example.com","port":443,"id":"11111111-1111-1111-1111-111111111111","encryption":"none","flow":"xtls-rprx-vision","level":8},"streamSettings":{"network":"tcp","security":"tls"}}]}`,
+		},
+		{
+			name: "vmess-flat",
+			json: `{"outbounds":[{"tag":"proxy","protocol":"vmess","settings":{"address":"example.com","port":443,"id":"11111111-1111-1111-1111-111111111111","security":"auto","level":8},"streamSettings":{"network":"ws","security":"tls"}}]}`,
+		},
+		{
+			name: "trojan-flat",
+			json: `{"outbounds":[{"tag":"proxy","protocol":"trojan","settings":{"address":"example.com","port":443,"password":"secret","level":8},"streamSettings":{"network":"tcp","security":"tls"}}]}`,
+		},
+		{
+			name: "shadowsocks-flat",
+			json: `{"outbounds":[{"tag":"proxy","protocol":"shadowsocks","settings":{"address":"example.com","port":8388,"password":"secret","method":"aes-256-gcm","level":8}}]}`,
+		},
+		{
+			name: "vless-legacy-vnext-rejected",
+			json: `{"outbounds":[{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"example.com","port":443,"users":[{"id":"11111111-1111-1111-1111-111111111111","encryption":"none"}]}]}}]}`,
+		},
+	}
+	for _, tc := range cases {
+		_, err := coreserial.LoadJSONConfig(strings.NewReader(tc.json))
+		if tc.name == "vless-legacy-vnext-rejected" {
+			if err == nil {
+				t.Fatalf("%s: expected error for removed settings.vnext", tc.name)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: failed to parse flat config: %v", tc.name, err)
+		}
 	}
 }

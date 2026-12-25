@@ -1217,44 +1217,32 @@ pub fn build_outbound_json(p: &ProfileItem, bind_interface: Option<&str>) -> Opt
 
     let settings = match p.config_type {
         ConfigType::Vless => json!({
-            "vnext": [{
-                "address": p.server,
-                "port": p.server_port,
-                "users": [{
-                    "id": p.password,
-                    "encryption": p.method.as_deref().unwrap_or("none"),
-                    "flow": p.flow.as_deref().unwrap_or(""),
-                    "level": 8
-                }]
-            }]
+            "address": p.server,
+            "port": p.server_port,
+            "id": p.password,
+            "encryption": p.method.as_deref().unwrap_or("none"),
+            "flow": p.flow.as_deref().unwrap_or(""),
+            "level": 8
         }),
         ConfigType::Vmess => json!({
-            "vnext": [{
-                "address": p.server,
-                "port": p.server_port,
-                "users": [{
-                    "id": p.password,
-                    "security": p.method.as_deref().unwrap_or("auto"),
-                    "level": 8
-                }]
-            }]
+            "address": p.server,
+            "port": p.server_port,
+            "id": p.password,
+            "security": p.method.as_deref().unwrap_or("auto"),
+            "level": 8
         }),
         ConfigType::Trojan => json!({
-            "servers": [{
-                "address": p.server,
-                "port": p.server_port,
-                "password": p.password,
-                "level": 8
-            }]
+            "address": p.server,
+            "port": p.server_port,
+            "password": p.password,
+            "level": 8
         }),
         ConfigType::Shadowsocks => json!({
-            "servers": [{
-                "address": p.server,
-                "port": p.server_port,
-                "password": p.password,
-                "method": p.method.as_deref().unwrap_or("aes-256-gcm"),
-                "level": 8
-            }]
+            "address": p.server,
+            "port": p.server_port,
+            "password": p.password,
+            "method": p.method.as_deref().unwrap_or("aes-256-gcm"),
+            "level": 8
         }),
         ConfigType::Hysteria2 => json!({
             "version": 2,
@@ -2056,7 +2044,7 @@ mod tests {
         let tj_item = parse_uri(trojan).expect("parse trojan");
         assert_eq!(tj_item.password, "user:pw");
         let tj_out = build_outbound_json(&tj_item, None).expect("build trojan");
-        assert!(tj_out["settings"]["servers"][0].get("flow").is_none());
+        assert!(tj_out["settings"].get("flow").is_none());
 
         let ss = "ss://YWVzLTI1Ni1nY206cGFzcw==@203.0.113.22:443?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dcdn.ex.com%3Bpath%3D%2Fws#SS";
         let ss_item = parse_uri(ss).expect("parse ss");
