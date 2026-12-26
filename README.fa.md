@@ -64,7 +64,7 @@ HotaruNet به‌صورت کاملاً نیتیو برای **ویندوز (کا�
 
 | بسته دانلودی | سیستم‌عامل و معماری | حجم | مشخصات و کد اعتبارسنجی (SHA-256) |
 | --- | --- | --- | --- |
-| [**`HotaruNet_v2.3.51_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip) | **ویندوز ۱۰ و ۱۱ (۶۴ بیتی)** | **پرتابل** | **نسخه پرتابل و آماده اجرا** (شامل نرم‌افزار اصلی `HotaruNet.exe`، سرویس پیشرفته TUN، کتابخانه بهینه‌شده Xray-core و درایور رسمی Wintun).<br/>`SHA-256: 89DADCED0212BF55AA30A0F2D9ABDA79CFC4EC9532FC8A5D59ECCB18D83B95BD` |
+| [**`HotaruNet_v2.3.51_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip) | **ویندوز ۱۰ و ۱۱ (۶۴ بیتی)** | **پرتابل** | **نسخه پرتابل و آماده اجرا** (شامل نرم‌افزار اصلی `HotaruNet.exe`، سرویس پیشرفته TUN، کتابخانه بهینه‌شده Xray-core و درایور رسمی Wintun).<br/>`SHA-256: B73E86A17298BECD9A37021F6E615265EB91E07C996B5F45F7C41FE4A913D3B9` |
 
 #### 🚀 راهنمای سریع استفاده در ویندوز:
 1. فایل [**`HotaruNet_v2.3.51_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip) را دانلود کرده و **کل پوشه را کامل از حالت فشرده خارج (Extract) کنید** *(مستقیم از داخل پنجره WinRAR یا فایل ZIP اجرا نکنید تا فایل‌های کنار برنامه شامل `libhotarucore.dll`، `WebView2Loader.dll`، `wintun.dll` و پوشه `assets` به‌درستی بارگذاری شوند)*.
@@ -85,7 +85,7 @@ HotaruNet به‌صورت کاملاً نیتیو برای **ویندوز (کا�
 
 | بسته دانلودی | توزیع هدف | توضیحات و کد اعتبارسنجی (SHA-256) |
 | --- | --- | --- |
-| [**`HotaruNet_v2.3.51_linux_amd64.deb`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_linux_amd64.deb) | **اوبونتو / دبیان (۶۴ بیتی)** | پکیج نصب مستقیم `.deb` با پشتیبانی از پروکسی سیستم در GNOME (`gsettings`) و KDE Plasma (`kwriteconfig5/6`) + حالت بدون پروکسی.<br/>`SHA-256: 89DADCED0212BF55AA30A0F2D9ABDA79CFC4EC9532FC8A5D59ECCB18D83B95BD` |
+| [**`HotaruNet_v2.3.51_linux_amd64.deb`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_linux_amd64.deb) | **اوبونتو / دبیان (۶۴ بیتی)** | پکیج نصب مستقیم `.deb` با پشتیبانی از پروکسی سیستم در GNOME (`gsettings`) و KDE Plasma (`kwriteconfig5/6`) + حالت بدون پروکسی.<br/>`SHA-256: B73E86A17298BECD9A37021F6E615265EB91E07C996B5F45F7C41FE4A913D3B9` |
 | [**`HotaruNet_v2.3.51_linux_x86_64.tar.gz`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_linux_x86_64.tar.gz) | **تمام توزیع‌های لینوکس** | آرشیو پرتابل (`hotarunet`، `libhotarucore.so`، `assets/`) برای Arch، Fedora، openSUSE و...<br/>`SHA-256: 61D9CC28CFB251D59E26FE4916B78D8ACD59B40BCEEC212E4EB92B277EC1A6EC` |
 
 ---
