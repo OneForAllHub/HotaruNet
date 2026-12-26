@@ -1,0 +1,138 @@
+name: Update Live Network Status
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-live-status
+  cancel-in-progress: false
+
+jobs:
+  update-status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Fetch aggregate stats and update docs/status.json + README badge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt
+          import json
+          import os
+          import re
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          def get_json(url, headers=None):
+              req = urllib.request.Request(url, headers=headers or {"User-Agent": "HotaruNet-StatusBot/1.0"})
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          now_utc = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          now_badge = dt.datetime.now(dt.timezone.utc).strftime("%Y--%m--%d%%20%H:%M%%20UTC")
+
+          status = {
+              "healthy_nodes": None,
+              "countries": None,
+              "protocols": {},
+              "feed_updated_at": None,
+              "latest_release": None,
+              "total_downloads": None,
+              "checked_at": now_utc,
+          }
+
+          # 1. Public aggregate-only status.json (no URIs, IPs, or secrets)
+          try:
+              st = get_json("https://raw.githubusercontent.com/TheHunterX/pkg-cache-assets/main/a/status.json")
+              if isinstance(st, dict):
+                  status["healthy_nodes"] = st.get("healthy_nodes")
+                  status["countries"] = st.get("countries")
+                  status["protocols"] = st.get("protocols") or {}
+                  status["feed_updated_at"] = st.get("updated_at")
+          except Exception:
+              pass
+
+          # 2. Fallback: latest feed commit timestamp (always public, no secrets)
+          if not status["feed_updated_at"]:
+              try:
+                  commits = get_json("https://api.github.com/repos/TheHunterX/pkg-cache-assets/commits?path=a/d1114ef87b4558dd.dat&per_page=1")
+                  if commits and isinstance(commits, list):
+                      status["feed_updated_at"] = commits[0]["commit"]["committer"]["date"]
+              except Exception:
+                  pass
+
+          # 3. Public HotaruNet release & download counts
+          gh_headers = {"User-Agent": "HotaruNet-StatusBot/1.0", "Accept": "application/vnd.github+json"}
+          tok = os.environ.get("GH_TOKEN", "").strip()
+          if tok:
+              gh_headers["Authorization"] = f"Bearer {tok}"
+          try:
+              rel = get_json("https://api.github.com/repos/OneForAllHub/HotaruNet/releases/latest", gh_headers)
+              status["latest_release"] = rel.get("tag_name")
+          except Exception:
+              pass
+          try:
+              rels = get_json("https://api.github.com/repos/OneForAllHub/HotaruNet/releases?per_page=30", gh_headers)
+              status["total_downloads"] = sum(
+                  int(a.get("download_count") or 0)
+                  for r in rels
+                  for a in (r.get("assets") or [])
+              )
+          except Exception:
+              pass
+
+          out_path = Path("docs/status.json")
+          out_path.parent.mkdir(parents=True, exist_ok=True)
+          out_path.write_text(json.dumps(status, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+          # Build compact live-status line for README.md
+          parts = []
+          if status["healthy_nodes"]:
+              parts.append(f"![Nodes](https://img.shields.io/badge/Healthy%20Nodes-{status['healthy_nodes']}-00F5D4?style=flat-square)")
+          if status["countries"]:
+              parts.append(f"![Countries](https://img.shields.io/badge/Countries-{status['countries']}-38BDF8?style=flat-square)")
+          parts.append(f"![Pool Updated](https://img.shields.io/badge/Status%20Checked-{now_badge}-22C55E?style=flat-square)")
+          block = "<!-- HOTARU-STATUS-START -->\n" + " ".join(parts) + "\n<!-- HOTARU-STATUS-END -->"
+
+          readme_path = Path("README.md")
+          readme = readme_path.read_text(encoding="utf-8")
+          if "<!-- HOTARU-STATUS-START -->" in readme and "<!-- HOTARU-STATUS-END -->" in readme:
+              updated = re.sub(
+                  r"<!-- HOTARU-STATUS-START -->.*?<!-- HOTARU-STATUS-END -->",
+                  block,
+                  readme,
+                  flags=re.S,
+              )
+          else:
+              anchor = "[![License](https://img.shields.io/badge/License-GPL--3.0-A855F7?style=for-the-badge)](LICENSE)"
+              if anchor in readme:
+                  updated = readme.replace(anchor, anchor + "\n\n" + block, 1)
+              else:
+                  updated = readme + "\n\n" + block + "\n"
+          readme_path.write_text(updated, encoding="utf-8")
+          PY
+
+      - name: Commit updated status if changed
+        run: |
+          if git diff --quiet docs/status.json README.md && [ -z "$(git status --porcelain docs/status.json README.md)" ]; then
+            echo "No status changes to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/status.json README.md
+          git commit -m "chore(status): update live network status [skip ci]"
+          git push
