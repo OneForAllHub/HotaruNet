@@ -18,7 +18,7 @@
 [![License](https://img.shields.io/badge/License-GPL--3.0-A855F7?style=for-the-badge)](LICENSE)
 
 <!-- HOTARU-STATUS-START -->
-![Pool Updated](https://img.shields.io/badge/Status%20Checked-2026--12--26%2006:14%20UTC-22C55E?style=flat-square)
+![Pool Updated](https://img.shields.io/badge/Status%20Checked-2026--12--26%2017:21%20UTC-22C55E?style=flat-square)
 <!-- HOTARU-STATUS-END -->
 
 [📥 **Download for Windows**](#-download-for-windows-pc--laptop) • [📥 **Download APK for Android**](#-download-for-android-smartphones--tablets) • [📱 **UI & Screenshots**](#-screenshots--bilingual-ui) • [✨ **Features**](#-what-makes-hotarunet-different) • [🔔 **Update Alerts**](#-instant-release-notifications-android--windows-parity) • [🏗️ **Architecture**](ARCHITECTURE.md) • [❓ **FAQ**](#-frequently-asked-questions-faq)
