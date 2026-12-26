@@ -29,15 +29,15 @@
 
 ---
 
-## 📥 دانلود مستقیم آخرین نسخه (`v2.3.50`)
+## 📥 دانلود مستقیم آخرین نسخه (`v2.3.51`)
 
 HotaruNet به‌صورت کاملاً نیتیو برای **ویندوز (کامپیوتر و لپ‌تاپ)**، **لینوکس** و **اندروید (گوشی و تبلت)** در دسترس است — بدون نیاز به خرید اشتراک، وارد کردن دستی کانفیگ یا ساخت اکانت.
 
-> 🆕 **تغییرات مهم نسخه `v2.3.50`:**
-> - **🎬 رفع کامل مشکل یوتیوب، سرعت پایین و لود نصفه صفحات:** تمام ترافیک ورودی `udp:443` (QUIC/HTTP3) بلاک می‌شود تا مرورگرها و یوتیوب روی نودهای مبتنی بر TCP گیر نکنند (بدون اثر روی خروجی Hysteria2)؛ همچنین DNS به DoH (`https://1.1.1.1/dns-query`) + TCP DNS و FakeDNS (`198.18.0.0/15`) ارتقا یافت.
-> - **📈 تست پیوسته 64 KiB و بررسی دوگانه یوتیوب:** به جای میکرو-چانک‌ها، دانلود پیوسته تک‌استریم **64 KiB** با **مهلت ۳.۵ ثانیه‌ای ضد فریز DPI** و بررسی هم‌زمان `youtube.com` و `i.ytimg.com` روی اندروید و دسکتاپ فعال شد.
-> - **🧹 حذف تغییرات آزمایشی `2.3.50` (با حفظ Split Tunnel):** حذف `PostConnectGate` ۴۵ ثانیه‌ای، مودال Speedtest و کش‌های اضافی، با حفظ کامل **Split Tunnel** در اندروید، ویندوز و لینوکس.
-> - **🔄 آپدیت خودکار هسته Xray و فایل‌های Geo + پشتیبانی KDE:** آپدیت هفتگی `geoip.dat` و `geosite.dat` داخل برنامه از طریق تونل یا jsDelivr، ورکفلوی CI برای آپدیت هفتگی هسته Xray در اندروید و دسکتاپ، و پشتیبانی **KDE Plasma** در پروکسی سیستم لینوکس.
+> 🆕 **تغییرات مهم نسخه `v2.3.51`:**
+> - **🪟 رفع کامل مشکل System Proxy ویندوز و لینوکس:** اتصال همیشه انتخاب کامل و تأییدشده انجام می‌دهد (هرگز از برنده ضعیف Startup Scan استفاده نمی‌کند)، دیگر نود تأییدنشده و مرده را «متصل» اعلام نمی‌کند، PAC (`AutoConfigURL`) را موقتاً پاک و دقیقاً برمی‌گرداند، پروکسی قبلی کاربر را بکاپ/بازگردانی می‌کند و در صورت خطای Registry فوراً Rollback می‌زند.
+> - **🛡️ اتصال و قطع پایدارتر:** رفع Race بین Connect/Disconnect، اصلاح اعلان‌های Watchdog در تعویض مسیر/Failover، تست مجدد YouTube بعد از Failover، تشخیص قطعی سرویس TUN از راه دور و رفع Deadlock منوی Tray.
+> - **🐧 بهبود پایدار لینوکس:** بکاپ/بازگردانی دقیق پروکسی GNOME و KDE، کار کردن KDE بدون Schemaهای GNOME، اجرای برنامه بدون AppIndicator، بازشدن پنجره مخفی با اجرای دوباره، بازگردانی پروکسی هنگام SIGTERM/Logout و مخفی/غیرفعال‌شدن TUN در لینوکس.
+> - **⚙️ رفع باگ‌های هسته:** مسیر DNS صحیح در Split Tunnel، پارس درست پهنای باند عددی Hysteria2، جلوگیری از پنیک UTF-8 در مسیر پردازش‌ها و اصلاح وابستگی‌های `.deb`.
 
 ### 🪟 دانلود نسخه ویندوز (کامپیوتر و لپ‌تاپ)
 
@@ -52,10 +52,10 @@ HotaruNet به‌صورت کاملاً نیتیو برای **ویندوز (کا�
   </thead>
   <tbody>
     <tr>
-      <td align="center"><img src="assets/screenshots/windows-home-en.png" alt="فیلترشکن ویندوز هوتارو نت v2.3.50 – انتخاب بین System Proxy، No Proxy و Wintun TUN" width="210" /></td>
-      <td align="center"><img src="assets/screenshots/windows-connected-noproxy-fa.png" alt="هوتارو نت ویندوز v2.3.50 متصل در حالت بدون پروکسی با نمایش آی‌پی و پورت کپی‌پذیر" width="210" /></td>
-      <td align="center"><img src="assets/screenshots/windows-connected-noproxy-en.png" alt="HotaruNet Windows v2.3.50 connected in No Proxy mode displaying SOCKS5 and HTTP ports" width="210" /></td>
-      <td align="center"><img src="assets/screenshots/windows-stage-robot-en.png" alt="نمایش ربات متحرک مراحل اتصال هوتارو نت ویندوز v2.3.50" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/windows-home-en.png" alt="فیلترشکن ویندوز هوتارو نت v2.3.51 – انتخاب بین System Proxy، No Proxy و Wintun TUN" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/windows-connected-noproxy-fa.png" alt="هوتارو نت ویندوز v2.3.51 متصل در حالت بدون پروکسی با نمایش آی‌پی و پورت کپی‌پذیر" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/windows-connected-noproxy-en.png" alt="HotaruNet Windows v2.3.51 connected in No Proxy mode displaying SOCKS5 and HTTP ports" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/windows-stage-robot-en.png" alt="نمایش ربات متحرک مراحل اتصال هوتارو نت ویندوز v2.3.51" width="210" /></td>
     </tr>
   </tbody>
 </table>
@@ -64,10 +64,10 @@ HotaruNet به‌صورت کاملاً نیتیو برای **ویندوز (کا�
 
 | بسته دانلودی | سیستم‌عامل و معماری | حجم | مشخصات و کد اعتبارسنجی (SHA-256) |
 | --- | --- | --- | --- |
-| [**`HotaruNet_v2.3.50_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.50/HotaruNet_v2.3.50_windows_x64.zip) | **ویندوز ۱۰ و ۱۱ (۶۴ بیتی)** | **پرتابل** | **نسخه پرتابل و آماده اجرا** (شامل نرم‌افزار اصلی `HotaruNet.exe`، سرویس پیشرفته TUN، کتابخانه بهینه‌شده Xray-core و درایور رسمی Wintun). |
+| [**`HotaruNet_v2.3.51_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip) | **ویندوز ۱۰ و ۱۱ (۶۴ بیتی)** | **پرتابل** | **نسخه پرتابل و آماده اجرا** (شامل نرم‌افزار اصلی `HotaruNet.exe`، سرویس پیشرفته TUN، کتابخانه بهینه‌شده Xray-core و درایور رسمی Wintun).<br/>`SHA-256: 89DADCED0212BF55AA30A0F2D9ABDA79CFC4EC9532FC8A5D59ECCB18D83B95BD` |
 
 #### 🚀 راهنمای سریع استفاده در ویندوز:
-1. فایل [**`HotaruNet_v2.3.50_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.50/HotaruNet_v2.3.50_windows_x64.zip) را دانلود کرده و **کل پوشه را کامل از حالت فشرده خارج (Extract) کنید** *(مستقیم از داخل پنجره WinRAR یا فایل ZIP اجرا نکنید تا فایل‌های کنار برنامه شامل `libhotarucore.dll`، `WebView2Loader.dll`، `wintun.dll` و پوشه `assets` به‌درستی بارگذاری شوند)*.
+1. فایل [**`HotaruNet_v2.3.51_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip) را دانلود کرده و **کل پوشه را کامل از حالت فشرده خارج (Extract) کنید** *(مستقیم از داخل پنجره WinRAR یا فایل ZIP اجرا نکنید تا فایل‌های کنار برنامه شامل `libhotarucore.dll`، `WebView2Loader.dll`، `wintun.dll` و پوشه `assets` به‌درستی بارگذاری شوند)*.
 2. روی فایل **`HotaruNet.exe`** کلیک کنید تا اجرا شود.
 3. حالت دلخواه را انتخاب کنید:
    - **System Proxy (پیش‌فرض):** بدون نیاز به دسترسی Administrator فوراً متصل می‌شود و پروکسی سیستم را تنظیم و هنگام خروج ریست می‌کند.
@@ -85,22 +85,22 @@ HotaruNet به‌صورت کاملاً نیتیو برای **ویندوز (کا�
 
 | بسته دانلودی | توزیع هدف | توضیحات و کد اعتبارسنجی (SHA-256) |
 | --- | --- | --- |
-| [**`HotaruNet_v2.3.50_linux_amd64.deb`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.50/HotaruNet_v2.3.50_linux_amd64.deb) | **اوبونتو / دبیان (۶۴ بیتی)** | پکیج نصب مستقیم `.deb` با پشتیبانی از پروکسی سیستم در GNOME (`gsettings`) و KDE Plasma (`kwriteconfig5/6`) + حالت بدون پروکسی.<br/>`SHA-256: 9238F47B77C51623A59F1A8930D250A45046ECF9FA61824AB580AFD57CC7212C` |
-| [**`HotaruNet_v2.3.50_linux_x86_64.tar.gz`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.50/HotaruNet_v2.3.50_linux_x86_64.tar.gz) | **تمام توزیع‌های لینوکس** | آرشیو پرتابل (`hotarunet`، `libhotarucore.so`، `assets/`) برای Arch، Fedora، openSUSE و...<br/>`SHA-256: 643CD8C22DD0CE8A70A97ED25F2DEC030D47F613420230EE584E8588DE0CB140` |
+| [**`HotaruNet_v2.3.51_linux_amd64.deb`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_linux_amd64.deb) | **اوبونتو / دبیان (۶۴ بیتی)** | پکیج نصب مستقیم `.deb` با پشتیبانی از پروکسی سیستم در GNOME (`gsettings`) و KDE Plasma (`kwriteconfig5/6`) + حالت بدون پروکسی.<br/>`SHA-256: 89DADCED0212BF55AA30A0F2D9ABDA79CFC4EC9532FC8A5D59ECCB18D83B95BD` |
+| [**`HotaruNet_v2.3.51_linux_x86_64.tar.gz`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_linux_x86_64.tar.gz) | **تمام توزیع‌های لینوکس** | آرشیو پرتابل (`hotarunet`، `libhotarucore.so`، `assets/`) برای Arch، Fedora، openSUSE و...<br/>`SHA-256: 61D9CC28CFB251D59E26FE4916B78D8ACD59B40BCEEC212E4EB92B277EC1A6EC` |
 
 ---
 
 ### 📱 دانلود مستقیم نسخه اندروید (APK)
 
-فایل‌های نصبی رسمی و امضاشده (APK) مستقیماً از [**صفحه Releases گیت‌هاب (`v2.3.50`)**](https://github.com/OneForAllHub/HotaruNet/releases/latest):
+فایل‌های نصبی رسمی و امضاشده (APK) مستقیماً از [**صفحه Releases گیت‌هاب (`v2.3.51`)**](https://github.com/OneForAllHub/HotaruNet/releases/latest):
 
 | نام فایل APK | پردازنده / دستگاه هدف | پیشنهاد برای چه گوشی‌هایی؟ |
 | --- | --- | --- |
-| [`HotaruNet_2.3.50_arm64-v8a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.50/HotaruNet_2.3.50_arm64-v8a.apk) | **ARM64 (64 بیتی)** | مناسب برای تمام گوشی‌های جدید سامسونگ، شیائومی و... (توصیه‌شده) |
-| [`HotaruNet_2.3.50_armeabi-v7a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.50/HotaruNet_2.3.50_armeabi-v7a.apk) | **ARMv7 (32 بیتی)** | گوشی‌ها و تبلت‌های قدیمی‌تر |
-| [`HotaruNet_2.3.50_x86_64.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.50/HotaruNet_2.3.50_x86_64.apk) | **x86_64** | شبیه‌سازهای اندروید روی کامپیوتر و کروم‌بوک |
-| [`HotaruNet_2.3.50_x86.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.50/HotaruNet_2.3.50_x86.apk) | **x86** | شبیه‌سازهای ۳۲ بیتی |
-| [`HotaruNet_2.3.50_universal.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.50/HotaruNet_2.3.50_universal.apk) | **همه‌کاره (Universal)** | قابل نصب روی تمام دستگاه‌ها |
+| [`HotaruNet_2.3.51_arm64-v8a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_2.3.51_arm64-v8a.apk) | **ARM64 (64 بیتی)** | مناسب برای تمام گوشی‌های جدید سامسونگ، شیائومی و... (توصیه‌شده) |
+| [`HotaruNet_2.3.51_armeabi-v7a.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_2.3.51_armeabi-v7a.apk) | **ARMv7 (32 بیتی)** | گوشی‌ها و تبلت‌های قدیمی‌تر |
+| [`HotaruNet_2.3.51_x86_64.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_2.3.51_x86_64.apk) | **x86_64** | شبیه‌سازهای اندروید روی کامپیوتر و کروم‌بوک |
+| [`HotaruNet_2.3.51_x86.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_2.3.51_x86.apk) | **x86** | شبیه‌سازهای ۳۲ بیتی |
+| [`HotaruNet_2.3.51_universal.apk`](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_2.3.51_universal.apk) | **همه‌کاره (Universal)** | قابل نصب روی تمام دستگاه‌ها |
 
 > 💡 هش SHA-256 همهٔ فایل‌ها در صفحهٔ [Releases](https://github.com/OneForAllHub/HotaruNet/releases/latest) قرار دارد و روی اندروید ۷ تا ۱۵ (API 24–35) پشتیبانی می‌شود.
 
@@ -110,7 +110,7 @@ HotaruNet به‌صورت کاملاً نیتیو برای **ویندوز (کا�
 
 در هر دو نسخهٔ **ویندوز و اندروید**، سیستم بررسی نسخه جدید به‌صورت هوشمند عمل می‌کند:
 - **بررسی کاملاً بی‌صدا:** هنگام اجرای برنامه و ۱.۵ ثانیه پس از برقراری اتصال، نسخهٔ جدید در پس‌زمینه بدون مصرف پهنای باند اضافی چک می‌شود.
-- **اعلان پنجره‌ای برجسته (Modal Dialog):** به محض اینکه نسخه جدیدی منتشر شود، دقیقاً مشابه اندروید، یک پنجرهٔ مدرن با نمایش تغییرات (`v2.3.47 ➔ v2.3.50`)، لیست بهبودها و دکمهٔ دریافت مستقیم نمایش داده می‌شود.
+- **اعلان پنجره‌ای برجسته (Modal Dialog):** به محض اینکه نسخه جدیدی منتشر شود، دقیقاً مشابه اندروید، یک پنجرهٔ مدرن با نمایش تغییرات (`v2.3.47 ➔ v2.3.51`)، لیست بهبودها و دکمهٔ دریافت مستقیم نمایش داده می‌شود.
 - تا زمانی که نسخهٔ شما به‌روز باشد، برنامه کاملاً ساکت و بدون مزاحمت عمل می‌کند.
 
 ---
@@ -152,8 +152,8 @@ HotaruNet به‌صورت کاملاً نیتیو برای **ویندوز (کا�
   </thead>
   <tbody>
     <tr>
-      <td align="center"><img src="assets/screenshots/android-stage-fa.png" alt="نمایش ربات متحرک مراحل اتصال در اندروید هوتارو نت v2.3.50 فارسی" width="210" /></td>
-      <td align="center"><img src="assets/screenshots/android-stage-en.png" alt="نمایش ربات متحرک مراحل اتصال در اندروید هوتارو نت v2.3.50 انگلیسی" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/android-stage-fa.png" alt="نمایش ربات متحرک مراحل اتصال در اندروید هوتارو نت v2.3.51 فارسی" width="210" /></td>
+      <td align="center"><img src="assets/screenshots/android-stage-en.png" alt="نمایش ربات متحرک مراحل اتصال در اندروید هوتارو نت v2.3.51 انگلیسی" width="210" /></td>
       <td align="center"><img src="assets/screenshots/about-fa.png" alt="پنجره درباره ما و دکمه ارتباط با سازنده در هوتارو نت فارسی" width="210" /></td>
       <td align="center"><img src="assets/screenshots/about-en.png" alt="پنجره درباره ما و دکمه ارتباط با سازنده در هوتارو نت انگلیسی" width="210" /></td>
     </tr>
@@ -176,7 +176,7 @@ HotaruNet با رابط کاربری اختصاصی و موتور هوشمند *
   3. **`Shadowsocks 2022`** (AEAD با سربار کم و پایداری بالا)
   4. **`VMess + TLS`** (روی WebSocket/TLS با پشتیبانی CDN)
   5. **`Trojan + TLS`** (با ظاهر ترافیک HTTPS عادی)
-- **۳ حالت تونل‌سازی در ویندوز (`v2.3.50`):**
+- **۳ حالت تونل‌سازی در ویندوز (`v2.3.51`):**
   - **پروکسی سیستم (System Proxy):** تنظیم سریع پروکسی مرورگر با قابلیت پاکسازی و بازیابی خودکار ریجستری ویندوز هنگام بستن برنامه.
   - **بدون پروکسی (`No Proxy`):** روشن شدن سرویس محلی `SOCKS5` و `HTTP` روی پورت آزاد بدون دستکاری پروکسی ویندوز، مناسب برای مرورگر، تلگرام، ابزارهای برنامه‌نویسی و تنظیم دستی هر برنامه.
   - **کارت شبکه مجازی Wintun:** تونل‌سازی سراسری و فوق‌سریع در سطح هسته ویندوز برای تمام برنامه‌ها، بازی‌ها و ترمینال.
