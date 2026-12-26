@@ -62,7 +62,7 @@ High-performance portable client featuring **3 flexible routing modes**: **Syste
 
 | Release Package | Architecture & OS | Size | Description & SHA-256 Checksum |
 | --- | --- | --- | --- |
-| [**`HotaruNet_v2.3.51_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip) | **Windows 10 / 11 (64-bit)** | **Portable** | **Standalone Portable Archive** (Zero-Install). Includes `HotaruNet.exe`, privileged TUN service, hardened Xray-core DLL, and official Wintun driver.<br/>`SHA-256: 89DADCED0212BF55AA30A0F2D9ABDA79CFC4EC9532FC8A5D59ECCB18D83B95BD` |
+| [**`HotaruNet_v2.3.51_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip) | **Windows 10 / 11 (64-bit)** | **Portable** | **Standalone Portable Archive** (Zero-Install). Includes `HotaruNet.exe`, privileged TUN service, hardened Xray-core DLL, and official Wintun driver.<br/>`SHA-256: B73E86A17298BECD9A37021F6E615265EB91E07C996B5F45F7C41FE4A913D3B9` |
 
 #### 🚀 Quick Start for Windows:
 1. Download [**`HotaruNet_v2.3.51_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip) and **extract the entire ZIP archive** to a folder first *(do not double-click `HotaruNet.exe` directly inside WinRAR / 7-Zip / ZIP preview, so `libhotarucore.dll`, `WebView2Loader.dll`, `wintun.dll`, and `assets/` load side-by-side)*.
@@ -83,7 +83,7 @@ High-performance portable client featuring **3 flexible routing modes**: **Syste
 
 | Release Package | Target Distros | Description & SHA-256 Checksum |
 | --- | --- | --- |
-| [**`HotaruNet_v2.3.51_linux_amd64.deb`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_linux_amd64.deb) | **Ubuntu / Debian (64-bit)** | Native `.deb` package with GNOME (`gsettings`) & KDE Plasma (`kwriteconfig5/6`) system proxy support + No Proxy mode.<br/>`SHA-256: 89DADCED0212BF55AA30A0F2D9ABDA79CFC4EC9532FC8A5D59ECCB18D83B95BD` |
+| [**`HotaruNet_v2.3.51_linux_amd64.deb`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_linux_amd64.deb) | **Ubuntu / Debian (64-bit)** | Native `.deb` package with GNOME (`gsettings`) & KDE Plasma (`kwriteconfig5/6`) system proxy support + No Proxy mode.<br/>`SHA-256: B73E86A17298BECD9A37021F6E615265EB91E07C996B5F45F7C41FE4A913D3B9` |
 | [**`HotaruNet_v2.3.51_linux_x86_64.tar.gz`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_linux_x86_64.tar.gz) | **All Linux x86_64** | Portable archive (`hotarunet`, `libhotarucore.so`, `assets/`) for Arch, Fedora, openSUSE, etc.<br/>`SHA-256: 61D9CC28CFB251D59E26FE4916B78D8ACD59B40BCEEC212E4EB92B277EC1A6EC` |
 
 ---
