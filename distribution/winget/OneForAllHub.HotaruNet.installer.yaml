@@ -10,6 +10,6 @@ NestedInstallerFiles:
 Installers:
 - Architecture: x64
   InstallerUrl: https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip
-  InstallerSha256: 89DADCED0212BF55AA30A0F2D9ABDA79CFC4EC9532FC8A5D59ECCB18D83B95BD
+  InstallerSha256: B73E86A17298BECD9A37021F6E615265EB91E07C996B5F45F7C41FE4A913D3B9
 ManifestType: installer
 ManifestVersion: 1.6.0
