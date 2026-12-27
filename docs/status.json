@@ -1,9 +1,9 @@
 {
-  "checked_at": "2026-12-27T04:27:24Z",
+  "checked_at": "2026-12-27T12:41:59Z",
   "countries": null,
-  "feed_updated_at": "2026-12-27T03:33:11Z",
+  "feed_updated_at": null,
   "healthy_nodes": null,
   "latest_release": "v2.3.51",
   "protocols": {},
-  "total_downloads": 1993
+  "total_downloads": 2027
 }
