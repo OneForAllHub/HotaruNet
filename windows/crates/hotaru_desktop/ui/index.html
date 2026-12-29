@@ -26,9 +26,7 @@
         </button>
 
         <button class="pill-btn lang-pill" id="btnLang" type="button" dir="ltr">
-          <span id="langFa" class="lang-opt">FA</span>
-          <span class="lang-sep">/</span>
-          <span id="langEn" class="lang-opt active">EN</span>
+          <span id="langBadge" class="lang-opt active">🌐 EN</span>
         </button>
       </div>
     </header>
@@ -220,8 +218,8 @@
     <div class="modal-card modal-cyan">
       <div class="modal-icon-circle">🌐</div>
       <div class="modal-center-title">CHOOSE LANGUAGE</div>
-      <div class="modal-center-sub">انتخاب زبان برنامه</div>
-      <div class="modal-muted">Please choose your preferred language<br/>لطفاً زبان مورد نظر خود را مشخص کنید</div>
+      <div class="modal-center-sub">انتخاب زبان • Язык • 选择语言</div>
+      <div class="modal-muted">English • فارسی • Русский • 中文</div>
 
       <button class="lang-choice selected" id="chooseEn" type="button">
         <div class="lang-choice-left">
@@ -245,7 +243,29 @@
         <span class="radio-dot"></span>
       </button>
 
-      <button class="primary-btn cyan-btn" id="confirmLangBtn" type="button">CONTINUE / ادامه</button>
+      <button class="lang-choice" id="chooseRu" type="button">
+        <div class="lang-choice-left">
+          <span class="flag">🇷🇺</span>
+          <div>
+            <div class="lang-choice-title">Русский (Russian)</div>
+            <div class="lang-choice-desc">Полностью русский интерфейс</div>
+          </div>
+        </div>
+        <span class="radio-dot"></span>
+      </button>
+
+      <button class="lang-choice" id="chooseZh" type="button">
+        <div class="lang-choice-left">
+          <span class="flag">🇨🇳</span>
+          <div>
+            <div class="lang-choice-title">简体中文 (Chinese)</div>
+            <div class="lang-choice-desc">完整简体中文界面</div>
+          </div>
+        </div>
+        <span class="radio-dot"></span>
+      </button>
+
+      <button class="primary-btn cyan-btn" id="confirmLangBtn" type="button">CONTINUE / ادامه / Продолжить / 继续</button>
     </div>
   </div>
 
@@ -257,7 +277,7 @@
           <div class="modal-title" id="aboutTitle">About HotaruNet</div>
           <div class="modal-ver" id="aboutVer" dir="ltr">v2.3.45 • Windows • OneForAllHub</div>
         </div>
-        <button class="pill-btn mini-lang" id="aboutLangToggle" type="button" dir="ltr">FA / EN</button>
+        <button class="pill-btn mini-lang" id="aboutLangToggle" type="button" dir="ltr">🌐 EN</button>
       </div>
       <p class="modal-body" id="aboutBody"></p>
       <div class="support-box" id="aboutSupportBox"></div>
@@ -275,7 +295,7 @@
     <div class="modal-card modal-star-support">
       <div class="modal-header-row">
         <span class="badge-pill-amber" id="firstConnBadge">💛 FREE WAY TO SUPPORT US</span>
-        <button class="pill-btn mini-lang" id="firstConnLangToggle" type="button" dir="ltr">FA / EN</button>
+        <button class="pill-btn mini-lang" id="firstConnLangToggle" type="button" dir="ltr">🌐 EN</button>
       </div>
       <div class="modal-title center" id="firstConnTitle">Glad HotaruNet is working for you!</div>
       <p class="modal-body" id="firstConnBody"></p>
@@ -316,7 +336,7 @@
     <div class="modal-card modal-update">
       <div class="modal-header-row">
         <span class="badge-pill-mint" id="updateBadge">🚀 NEW RELEASE</span>
-        <button class="pill-btn mini-lang" id="updateLangToggle" type="button" dir="ltr">FA / EN</button>
+        <button class="pill-btn mini-lang" id="updateLangToggle" type="button" dir="ltr">🌐 EN</button>
       </div>
       <div class="modal-title" id="updateTitle">A New Version of HotaruNet Is Available!</div>
       <div class="update-ver-box" dir="ltr">
@@ -365,7 +385,7 @@
     <div class="modal-card modal-cyan">
       <div class="modal-header-row full-width">
         <span class="badge-pill-mint" id="secNoticeBadge">🛡️ OPEN-SOURCE VERIFIED</span>
-        <button class="pill-btn mini-lang" id="secNoticeLangToggle" type="button" dir="ltr">FA / EN</button>
+        <button class="pill-btn mini-lang" id="secNoticeLangToggle" type="button" dir="ltr">🌐 EN</button>
       </div>
       <div class="modal-title" id="secNoticeTitle">Why Windows May Show an "Unknown Publisher" Warning</div>
       <p class="modal-body" id="secNoticeBody"></p>

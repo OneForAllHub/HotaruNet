@@ -149,6 +149,22 @@ private val HotaruMint = Color(0xFF00F5D4)
 private val CyberMagenta = Color(0xFFFF2A85)
 private val SakuraPink = Color(0xFFFF6EC7)
 private val ConnectingViolet = Color(0xFFB366FF)
+private val LocalHotaruLang = androidx.compose.runtime.staticCompositionLocalOf { "en" }
+
+@Composable
+private fun tr(en: String, fa: String, ru: String, zh: String): String = when (LocalHotaruLang.current) {
+    "fa" -> fa
+    "ru" -> ru
+    "zh" -> zh
+    else -> en
+}
+
+private fun hotaruLangBadge(lang: String): String = when (lang) {
+    "fa" -> "🌐 FA"
+    "ru" -> "🌐 RU"
+    "zh" -> "🌐 中文"
+    else -> "🌐 EN"
+}
 private val WarmAmber = Color(0xFFFFB703)
 private val MutedText = Color(0xFF8B93B3)
 private val TelegramBlue = Color(0xFF38BDF8)
@@ -374,10 +390,16 @@ fun MinimalVpnHome(
         val sysLang = config.locales.get(0)?.language
         when {
             appLocale == "fa" -> "fa"
+            appLocale == "ru" -> "ru"
+            appLocale == "zh" -> "zh"
             appLocale == "en" -> "en"
             mmkvLang == Language.PERSIAN.code -> "fa"
+            mmkvLang == Language.RUSSIAN.code -> "ru"
+            mmkvLang == Language.CHINA.code || mmkvLang == Language.TRADITIONAL_CHINESE.code -> "zh"
             mmkvLang == Language.ENGLISH.code -> "en"
             sysLang == "fa" -> "fa"
+            sysLang == "ru" -> "ru"
+            sysLang == "zh" -> "zh"
             else -> "en"
         }
     }
@@ -394,9 +416,14 @@ fun MinimalVpnHome(
     val onToggleConnection = remember(onAction) {
         { onAction(MainAction.ToggleService) }
     }
-    val onToggleLanguage = remember(isPersian) {
+    val onToggleLanguage = remember(resolvedLang) {
         {
-            val targetCode = if (isPersian) Language.ENGLISH.code else Language.PERSIAN.code
+            val targetCode = when (resolvedLang) {
+                "en" -> Language.PERSIAN.code
+                "fa" -> Language.RUSSIAN.code
+                "ru" -> Language.CHINA.code
+                else -> Language.ENGLISH.code
+            }
             AppLocaleManager.setApplicationLanguage(targetCode)
         }
     }
@@ -521,6 +548,7 @@ fun MinimalVpnHome(
         }
     }
 
+    CompositionLocalProvider(LocalHotaruLang provides resolvedLang) {
     if (showLanguagePrompt) {
         FirstRunLanguageDialog(
             onConfirmLanguage = { chosenLang ->
@@ -659,10 +687,20 @@ fun MinimalVpnHome(
                             val num = if (isPersian) toPersianDigits(livePing.toString()) else livePing.toString()
                             " • ${num}ms"
                         } else ""
-                        (if (isPersian) "متصل" else "CONNECTED") + pingPart
+                        tr("CONNECTED", "متصل", "ПОДКЛЮЧЕНО", "已连接") + pingPart
                     }
-                    isOptimizing -> if (isPersian) "در حال انتخاب خودکار مسیر..." else "OPTIMIZING ROUTE..."
-                    else -> if (isPersian) "آماده اتصال هوشمند" else "SMART AUTO-PILOT READY"
+                    isOptimizing -> tr(
+                        "OPTIMIZING ROUTE...",
+                        "در حال انتخاب خودکار مسیر...",
+                        "ПОИСК МАРШРУТА...",
+                        "正在优选线路...",
+                    )
+                    else -> tr(
+                        "SMART AUTO-PILOT READY",
+                        "آماده اتصال هوشمند",
+                        "АВТОПИЛОТ ГОТОВ",
+                        "智能自动驾驶就绪",
+                    )
                 }
                 val statusColor by animateColorAsState(
                     targetValue = when {
@@ -831,11 +869,12 @@ fun MinimalVpnHome(
                             )
                         }
                         Text(
-                            text = if (isPersian) {
-                                "در حال بررسی و انتخاب بهترین سرور ($pctTxt) • پس از ۱۰۰٪ دکمه اتصال فعال می‌شود"
-                            } else {
-                                "Scanning best stable server ($pctTxt) • Connect unlocks at 100%"
-                            },
+                            text = tr(
+                                "Scanning best stable server ($pctTxt) • Connect unlocks at 100%",
+                                "در حال بررسی و انتخاب بهترین سرور ($pctTxt) • پس از ۱۰۰٪ دکمه اتصال فعال می‌شود",
+                                "Поиск стабильного сервера ($pctTxt) • Готово на 100%",
+                                "正在扫描最佳稳定节点 ($pctTxt) • 100% 后解锁",
+                            ),
                             textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = NeonCyan.copy(alpha = 0.95f),
@@ -845,11 +884,12 @@ fun MinimalVpnHome(
                     }
                 } else if (gamingModeEnabled) {
                     Text(
-                        text = if (isPersian) {
-                            "🎮 حالت گیمینگ (بتا) فعال • تست پینگ ۱۰ ثانیه‌ای هر سرور (اتصال کمی طول می‌کشد)"
-                        } else {
-                            "🎮 Gaming Mode (Beta) ON • 10s ping stability check per node (takes longer)"
-                        },
+                        text = tr(
+                            "🎮 Gaming Mode (Beta) ON • 10s ping stability check per node (takes longer)",
+                            "🎮 حالت گیمینگ (بتا) فعال • تست پینگ ۱۰ ثانیه‌ای هر سرور (اتصال کمی طول می‌کشد)",
+                            "🎮 Игровой режим (Бета) ВКЛ • 10с тест стабильности пинга",
+                            "🎮 游戏模式（测试版）已开启 • 每节点 10 秒稳定性检测",
+                        ),
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = WarmAmber.copy(alpha = 0.95f),
@@ -859,11 +899,12 @@ fun MinimalVpnHome(
                     )
                 } else {
                     Text(
-                        text = if (isPersian) {
-                            "برای انتخاب خودکار سریع‌ترین سرور لمس کنید"
-                        } else {
-                            "Tap once for autonomous fastest connection"
-                        },
+                        text = tr(
+                            "Tap once for autonomous fastest connection",
+                            "برای انتخاب خودکار سریع‌ترین سرور لمس کنید",
+                            "Нажмите один раз для быстрого автоподключения",
+                            "一键自动连接当前网络最快节点",
+                        ),
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             color = MutedText.copy(alpha = 0.9f),
@@ -1018,6 +1059,7 @@ fun MinimalVpnHome(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1045,32 +1087,36 @@ private fun HotaruProtocolSummaryBar(
     }
 
     val isSosLocked = activeLock == HotaruSmartEngine.PROTOCOL_LOCK_SOS_BYEDPI
+    val protoLabel = tr("PROTOCOLS", "پروتکل‌ها", "ПРОТОКОЛЫ", "协议中心")
     val baseTitle = when {
-        isSosLocked -> (if (isPersian) "پروتکل‌ها" else "PROTOCOLS") + " • 🔒 SOS (ByeDPI)"
-        lockedEntry != null -> (if (isPersian) "پروتکل‌ها" else "PROTOCOLS") + " • 🔒 ${lockedEntry.family.label}"
-        else -> if (isPersian) "پروتکل‌ها" else "PROTOCOLS"
+        isSosLocked -> "$protoLabel • 🔒 SOS (ByeDPI)"
+        lockedEntry != null -> "$protoLabel • 🔒 ${lockedEntry.family.label}"
+        else -> protoLabel
     }
     val titleText = if (emergencyMode && !isSosLocked) {
-        "$baseTitle • ⚠ ${if (isPersian) "اضطراری" else "SOS"}"
+        "$baseTitle • ⚠ ${tr("SOS", "اضطراری", "SOS", "SOS")}"
     } else {
         baseTitle
     }
 
     val subText = when {
-        isScanning || testingCount > 0 -> if (isPersian) {
-            "در حال اسکن ${toPersianDigits(totalCount.toString())} پروتکل بدون اسکیپ..."
-        } else {
-            "Scanning $totalCount protocols (zero-skip)..."
+        isScanning || testingCount > 0 -> when (LocalHotaruLang.current) {
+            "fa" -> "در حال اسکن ${toPersianDigits(totalCount.toString())} پروتکل بدون اسکیپ..."
+            "ru" -> "Сканирование $totalCount протоколов без пропусков..."
+            "zh" -> "正在无跳过检测 $totalCount 种协议..."
+            else -> "Scanning $totalCount protocols (zero-skip)..."
         }
-        workingCount > 0 -> if (isPersian) {
-            "${toPersianDigits(workingCount.toString())}/${toPersianDigits(totalCount.toString())} سالم • YT✓ (${toPersianDigits(ytCount.toString())})"
-        } else {
-            "$workingCount/$totalCount Verified • YT✓ ($ytCount)"
+        workingCount > 0 -> when (LocalHotaruLang.current) {
+            "fa" -> "${toPersianDigits(workingCount.toString())}/${toPersianDigits(totalCount.toString())} سالم • YT✓ (${toPersianDigits(ytCount.toString())})"
+            "ru" -> "$workingCount/$totalCount работают • YT✓ ($ytCount)"
+            "zh" -> "$workingCount/$totalCount 可用 • YT✓ ($ytCount)"
+            else -> "$workingCount/$totalCount Verified • YT✓ ($ytCount)"
         }
-        else -> if (isPersian) {
-            "مشاهده و تست واقعی ${toPersianDigits(totalCount.toString())} پروتکل (وب + یوتیوب)"
-        } else {
-            "Inspect & test $totalCount protocols (Web + YT)"
+        else -> when (LocalHotaruLang.current) {
+            "fa" -> "مشاهده و تست واقعی ${toPersianDigits(totalCount.toString())} پروتکل (وب + یوتیوب)"
+            "ru" -> "Проверка $totalCount протоколов (Web + YT)"
+            "zh" -> "查看并实测 $totalCount 种协议 (网页 + YT)"
+            else -> "Inspect & test $totalCount protocols (Web + YT)"
         }
     }
 
@@ -1137,9 +1183,9 @@ private fun HotaruProtocolSummaryBar(
                 ) {
                     Text(
                         text = if (isAuto) {
-                            if (isPersian) "✓ خودکار" else "✓ AUTO"
+                            tr("✓ AUTO", "✓ خودکار", "✓ АВТО", "✓ 自动")
                         } else {
-                            if (isPersian) "خودکار" else "AUTO"
+                            tr("AUTO", "خودکار", "АВТО", "自动")
                         },
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = if (isAuto) HotaruMint else Color.White.copy(alpha = 0.74f),
@@ -1167,6 +1213,8 @@ private data class ProtocolCategoryGroup(
     val id: String,
     val titleEn: String,
     val titleFa: String,
+    val titleRu: String,
+    val titleZh: String,
     val families: List<HotaruSmartEngine.ProtocolFamily>,
 )
 
@@ -1175,6 +1223,8 @@ private val ProtocolCategories = listOf(
         id = "stealth",
         titleEn = "STEALTH & TLS CAMOUFLAGE",
         titleFa = "ضد‌فیلتر و استتار TLS",
+        titleRu = "СКРЫТНОСТЬ И TLS-МАСКИРОВКА",
+        titleZh = "隐蔽与 TLS 伪装",
         families = listOf(
             HotaruSmartEngine.ProtocolFamily.VLESS_REALITY,
             HotaruSmartEngine.ProtocolFamily.VLESS_XHTTP,
@@ -1187,6 +1237,8 @@ private val ProtocolCategories = listOf(
         id = "quic",
         titleEn = "HIGH-SPEED QUIC & UDP",
         titleFa = "پرسرعت QUIC و UDP",
+        titleRu = "ВЫСОКОСКОРОСТНОЙ QUIC И UDP",
+        titleZh = "高速 QUIC 与 UDP",
         families = listOf(
             HotaruSmartEngine.ProtocolFamily.HYSTERIA2,
             HotaruSmartEngine.ProtocolFamily.TUIC,
@@ -1197,6 +1249,8 @@ private val ProtocolCategories = listOf(
         id = "classic",
         titleEn = "CLASSIC ENCRYPTED",
         titleFa = "رمزنگاری کلاسیک",
+        titleRu = "КЛАССИЧЕСКОЕ ШИФРОВАНИЕ",
+        titleZh = "经典加密协议",
         families = listOf(
             HotaruSmartEngine.ProtocolFamily.TROJAN,
             HotaruSmartEngine.ProtocolFamily.SHADOWSOCKS,
@@ -1250,18 +1304,24 @@ private fun HotaruProtocolHubDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isPersian) "مرکز سلامت و تست واقعی پروتکل‌ها" else "Protocol Health & Anti-Fake Hub",
+                            text = tr(
+                                "Protocol Health & Anti-Fake Hub",
+                                "مرکز سلامت و تست واقعی پروتکل‌ها",
+                                "Центр протоколов и Anti-Fake",
+                                "协议健康与反虚假测试中心",
+                            ),
                             style = MaterialTheme.typography.titleSmall.copy(
                                 color = Color.White,
                                 fontWeight = FontWeight.ExtraBold,
                             ),
                         )
                         Text(
-                            text = if (isPersian) {
-                                "اسکن بدون اسکیپ + تست واقعی یوتیوب و وب (ضد فیک)"
-                            } else {
-                                "Zero-skip Web + YouTube access test across all protocols"
-                            },
+                            text = tr(
+                                "Zero-skip Web + YouTube access test across all protocols",
+                                "اسکن بدون اسکیپ + تست واقعی یوتیوب و وب (ضد فیک)",
+                                "Полная проверка Web + YouTube по всем протоколам",
+                                "全协议无跳过实测网页与 YouTube 连通性",
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = MutedText,
                                 fontSize = 10.sp,
@@ -1298,9 +1358,9 @@ private fun HotaruProtocolHubDialog(
                         ) {
                             Text(
                                 text = if (isAuto) {
-                                    if (isPersian) "✓ خودکار" else "✓ AUTO"
+                                    tr("✓ AUTO", "✓ خودکار", "✓ АВТО", "✓ 自动")
                                 } else {
-                                    if (isPersian) "خودکار" else "AUTO"
+                                    tr("AUTO", "خودکار", "АВТО", "自动")
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = if (isAuto) HotaruMint else Color.White.copy(alpha = 0.76f),
@@ -1321,9 +1381,9 @@ private fun HotaruProtocolHubDialog(
                     ) {
                         Text(
                             text = when {
-                                isScanning -> if (isPersian) "⏳ اسکن..." else "⏳ Scanning..."
-                                isConnected -> if (isPersian) "🔒 قطع برای اسکن" else "🔒 Disconnect to Scan"
-                                else -> if (isPersian) "🔍 اسکن کامل" else "🔍 Deep Scan"
+                                isScanning -> tr("⏳ Scanning...", "⏳ اسکن...", "⏳ Сканирование...", "⏳ 扫描中...")
+                                isConnected -> tr("🔒 Disconnect to Scan", "🔒 قطع برای اسکن", "🔒 Откл. для скана", "🔒 请先断开再扫描")
+                                else -> tr("🔍 Deep Scan", "🔍 اسکن کامل", "🔍 Полный скан", "🔍 深度扫描")
                             },
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = if (scanDisabled) MutedText else NeonCyan,
@@ -1345,7 +1405,7 @@ private fun HotaruProtocolHubDialog(
                     for (cat in ProtocolCategories) {
                         item(key = "cat_${cat.id}") {
                             Text(
-                                text = if (isPersian) cat.titleFa else cat.titleEn,
+                                text = tr(cat.titleEn, cat.titleFa, cat.titleRu, cat.titleZh),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = NeonCyan.copy(alpha = 0.85f),
                                     fontWeight = FontWeight.ExtraBold,
@@ -1377,10 +1437,14 @@ private fun HotaruProtocolHubDialog(
                             }
                             val pingLabel = if (item.bestDelayMs > 0L) "${item.bestDelayMs}ms" else ""
                             val nodesLabel = if (item.availableNodes > 0) {
-                                if (isPersian) "${toPersianDigits(item.availableNodes.toString())} نود"
-                                else "${item.availableNodes} ${if (item.availableNodes == 1) "node" else "nodes"}"
+                                when (LocalHotaruLang.current) {
+                                    "fa" -> "${toPersianDigits(item.availableNodes.toString())} نود"
+                                    "ru" -> "${item.availableNodes} узлов"
+                                    "zh" -> "${item.availableNodes} 个节点"
+                                    else -> "${item.availableNodes} ${if (item.availableNodes == 1) "node" else "nodes"}"
+                                }
                             } else {
-                                if (isPersian) "ناموجود" else "N/A"
+                                tr("N/A", "ناموجود", "Н/Д", "无节点")
                             }
                             val iso = { s: String -> if (s.isNotEmpty()) "\u2066$s\u2069" else "" }
                             val metaLine = listOf(nodesLabel, iso(speedLabel), iso(pingLabel))
@@ -1458,23 +1522,23 @@ private fun HotaruProtocolHubDialog(
                                                     )
                                                 }
                                                 "fake" -> ProtocolStatusChip(
-                                                    text = if (isPersian) "فیک" else "FAKE",
+                                                    text = tr("FAKE", "فیک", "ФЕЙК", "虚假"),
                                                     tint = Color(0xFFFB7185),
                                                 )
                                                 "blocked" -> ProtocolStatusChip(
-                                                    text = if (isPersian) "مسدود" else "BLOCKED",
+                                                    text = tr("BLOCKED", "مسدود", "БЛОК", "受阻"),
                                                     tint = Color(0xFFF87171),
                                                 )
                                                 "testing" -> ProtocolStatusChip(
-                                                    text = if (isPersian) "اسکن" else "SCAN",
+                                                    text = tr("SCAN", "اسکن", "СКАН", "检测"),
                                                     tint = Color(0xFF38BDF8),
                                                 )
                                                 "unavailable" -> ProtocolStatusChip(
-                                                    text = if (isPersian) "ناموجود" else "N/A",
+                                                    text = tr("N/A", "ناموجود", "Н/Д", "无"),
                                                     tint = MutedText,
                                                 )
                                                 else -> ProtocolStatusChip(
-                                                    text = if (isPersian) "آماده" else "READY",
+                                                    text = tr("READY", "آماده", "ГОТОВ", "就绪"),
                                                     tint = MutedText,
                                                 )
                                             }
@@ -1488,11 +1552,12 @@ private fun HotaruProtocolHubDialog(
                     // Isolated Emergency / DPI-Bypass method (opt-in, strictly separate from >= 1 MB/s pool)
                     item(key = "cat_emergency") {
                         Text(
-                            text = if (isPersian) {
-                                "حالت اضطراری / دور زدن DPI (ایزوله)"
-                            } else {
-                                "EMERGENCY / DPI BYPASS (ISOLATED)"
-                            },
+                            text = tr(
+                                "EMERGENCY / DPI BYPASS (ISOLATED)",
+                                "حالت اضطراری / دور زدن DPI (ایزوله)",
+                                "АВАРИЙНЫЙ ОБХОД DPI (ИЗОЛИРОВАН)",
+                                "应急 DPI 绕过（独立隔离）",
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = WarmAmber.copy(alpha = 0.88f),
                                 fontWeight = FontWeight.ExtraBold,
@@ -1547,11 +1612,12 @@ private fun HotaruProtocolHubDialog(
                                             )
                                         }
                                         Text(
-                                            text = if (isPersian) {
-                                                "دور زدن محلی DPI (اختیاری) • جدا از لیست سرورهای اصلی"
-                                            } else {
-                                                "Opt-in local DPI bypass • Isolated from primary 1+ MB/s pool"
-                                            },
+                                            text = tr(
+                                                "Opt-in local DPI bypass • Isolated from primary 1+ MB/s pool",
+                                                "دور زدن محلی DPI (اختیاری) • جدا از لیست سرورهای اصلی",
+                                                "Локальный обход DPI • Изолирован от основного пула",
+                                                "可选本地 DPI 绕过 • 与主力高速池严格隔离",
+                                            ),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.labelSmall.copy(
@@ -1579,9 +1645,9 @@ private fun HotaruProtocolHubDialog(
                                         ) {
                                             Text(
                                                 text = if (sosLocked) {
-                                                    if (isPersian) "قفل‌شده" else "LOCKED"
+                                                    tr("LOCKED", "قفل‌شده", "ФИКС.", "已锁")
                                                 } else {
-                                                    if (isPersian) "قفل" else "LOCK"
+                                                    tr("LOCK", "قفل", "ФИКС", "锁定")
                                                 },
                                                 style = MaterialTheme.typography.labelSmall.copy(
                                                     color = if (sosLocked) NeonCyan else Color.White.copy(alpha = 0.9f),
@@ -1594,9 +1660,9 @@ private fun HotaruProtocolHubDialog(
                                     }
                                     ProtocolStatusChip(
                                         text = if (emergencyMode) {
-                                            if (isPersian) "فعال" else "ON"
+                                            tr("ON", "فعال", "ВКЛ", "开启")
                                         } else {
-                                            if (isPersian) "خاموش" else "OPT-IN"
+                                            tr("OPT-IN", "خاموش", "ОПЦИЯ", "可选")
                                         },
                                         tint = if (emergencyMode) WarmAmber else MutedText,
                                     )
@@ -1606,11 +1672,12 @@ private fun HotaruProtocolHubDialog(
                     }
                     item(key = "cat_byo") {
                         Text(
-                            text = if (isPersian) {
-                                "سرور شخصی / کلودفلر رایگان (BYO)"
-                            } else {
-                                "PERSONAL / FREE SERVERLESS (BYO)"
-                            },
+                            text = tr(
+                                "PERSONAL / FREE SERVERLESS (BYO)",
+                                "سرور شخصی / کلودفلر رایگان (BYO)",
+                                "ЛИЧНЫЙ СЕРВЕР / WORKER (BYO)",
+                                "自建节点 / 免费 Worker (BYO)",
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = NeonCyan,
                                 fontWeight = FontWeight.ExtraBold,
@@ -1671,7 +1738,12 @@ private fun HotaruProtocolHubDialog(
                                     verticalArrangement = Arrangement.spacedBy(1.dp),
                                 ) {
                                     Text(
-                                        text = if (isPersian) "+ افزودن نود شخصی / Worker از کلیپ‌بورد" else "+ Paste Personal / CF Worker Node",
+                                        text = tr(
+                                            "+ Paste Personal / CF Worker Node",
+                                            "+ افزودن نود شخصی / Worker از کلیپ‌بورد",
+                                            "+ Вставить свой узел / Worker",
+                                            "+ 从剪贴板粘贴个人 / Worker 节点",
+                                        ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.labelMedium.copy(
@@ -1681,11 +1753,12 @@ private fun HotaruProtocolHubDialog(
                                         ),
                                     )
                                     Text(
-                                        text = byoFeedback ?: if (isPersian) {
-                                            "پشتیبانی از BPB Worker، Deno، VLESS، Trojan، TUIC، AnyTLS با آی‌پی تمیز"
-                                        } else {
-                                            "Supports BPB Worker, Deno, VLESS, Trojan, TUIC, AnyTLS + Clean CF IP"
-                                        },
+                                        text = byoFeedback ?: tr(
+                                            "Supports BPB Worker, Deno, VLESS, Trojan, TUIC, AnyTLS + Clean CF IP",
+                                            "پشتیبانی از BPB Worker، Deno، VLESS، Trojan، TUIC، AnyTLS با آی‌پی تمیز",
+                                            "Поддержка BPB Worker, Deno, VLESS, Trojan, TUIC, AnyTLS",
+                                            "支持 BPB Worker、Deno、VLESS、Trojan、TUIC、AnyTLS",
+                                        ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.labelSmall.copy(
@@ -1695,7 +1768,7 @@ private fun HotaruProtocolHubDialog(
                                     )
                                 }
                                 ProtocolStatusChip(
-                                    text = if (isPersian) "افزودن" else "PASTE",
+                                    text = tr("PASTE", "افزودن", "ВСТАВИТЬ", "粘贴"),
                                     tint = NeonCyan,
                                 )
                             }
@@ -1703,11 +1776,12 @@ private fun HotaruProtocolHubDialog(
                     }
                     item(key = "footer_legend") {
                         Text(
-                            text = if (isPersian) {
-                                "برای قفل روی هر پروتکل لمس کنید • Web✓ = دانلود واقعی • YT✓ = یوتیوب تاییدشده • فیک = اتصال توخالی"
-                            } else {
-                                "Tap any protocol to lock/unlock • Web✓ = real payload • YT✓ = YouTube verified • FAKE = hollow 204"
-                            },
+                            text = tr(
+                                "Tap any protocol to lock/unlock • Web✓ = real payload • YT✓ = YouTube verified • FAKE = hollow 204",
+                                "برای قفل روی هر پروتکل لمس کنید • Web✓ = دانلود واقعی • YT✓ = یوتیوب تاییدشده • فیک = اتصال توخالی",
+                                "Нажмите на протокол для фиксации • Web✓ = реальный трафик • YT✓ = YouTube OK • ФЕЙК = пустой 204",
+                                "点击协议锁定/解锁 • Web✓ = 真实流量 • YT✓ = YouTube 可达 • 虚假 = 空响应",
+                            ),
                             textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = MutedText.copy(alpha = 0.85f),
@@ -1770,7 +1844,12 @@ private fun HotaruTopBar(
                 )
             )
             Text(
-                text = if (isPersian) "اتصال هوشمند خودکار" else "SMART AUTO-PILOT",
+                text = tr(
+                    "SMART AUTO-PILOT",
+                    "اتصال هوشمند خودکار",
+                    "УМНЫЙ АВТОПИЛОТ",
+                    "智能自动驾驶",
+                ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelSmall.copy(
@@ -1828,24 +1907,13 @@ private fun HotaruTopBar(
                 Row(
                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "FA",
+                        text = hotaruLangBadge(LocalHotaruLang.current),
                         style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (isPersian) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isPersian) NeonCyan else MutedText,
-                        )
-                    )
-                    Text(
-                        text = "/",
-                        style = MaterialTheme.typography.labelSmall.copy(color = MutedText.copy(alpha = 0.5f))
-                    )
-                    Text(
-                        text = "EN",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (!isPersian) FontWeight.Bold else FontWeight.Normal,
-                            color = if (!isPersian) NeonCyan else MutedText,
+                            fontWeight = FontWeight.Bold,
+                            color = NeonCyan,
                         )
                     )
                 }
@@ -2075,7 +2143,7 @@ private fun NeonConnectButton(
     )
 
     val actionLabel = when {
-        isRunning -> if (isPersian) "قطع اتصال" else "CONNECTED"
+        isRunning -> tr("CONNECTED", "قطع اتصال", "ОТКЛЮЧИТЬ", "断开连接")
         scanLocked -> {
             if (isPersian) {
                 "در حال اسکن ${toPersianDigits(clampedScanPct.toString())}٪"
@@ -2085,13 +2153,14 @@ private fun NeonConnectButton(
         }
         isConnecting -> {
             val stepNum = connectStage.stepIndex.coerceIn(1, 4)
-            if (isPersian) {
-                "مرحله ${toPersianDigits(stepNum.toString())}/۴ • ${connectStage.badgeTag}"
-            } else {
-                "STEP $stepNum/4 • ${connectStage.badgeTag}"
+            when (LocalHotaruLang.current) {
+                "fa" -> "مرحله ${toPersianDigits(stepNum.toString())}/۴ • ${connectStage.badgeTag}"
+                "ru" -> "ШАГ $stepNum/4 • ${connectStage.badgeTag}"
+                "zh" -> "步骤 $stepNum/4 • ${connectStage.badgeTag}"
+                else -> "STEP $stepNum/4 • ${connectStage.badgeTag}"
             }
         }
-        else -> if (isPersian) "اتصال" else "CONNECT"
+        else -> tr("CONNECT", "اتصال", "ПОДКЛЮЧИТЬ", "连接")
     }
 
     Box(
@@ -2495,45 +2564,57 @@ private fun FireflyCommunityBadge(
     )
 
     val badgeText = when {
-        isRunning -> {
-            if (isPersian) {
-                when {
-                    !countIsFresh -> "شما هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنید"
-                    connectedUsersCount <= 1L -> "۱ نفر (شما) هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنید"
-                    else -> {
-                        val others = "%,d".format(Locale.US, connectedUsersCount - 1L).map { c ->
-                            when (c) {
-                                '0' -> '۰'; '1' -> '۱'; '2' -> '۲'; '3' -> '۳'; '4' -> '۴'
-                                '5' -> '۵'; '6' -> '۶'; '7' -> '۷'; '8' -> '۸'; '9' -> '۹'
-                                ',' -> '،'; else -> c
-                            }
-                        }.joinToString("")
-                        "شما و $others نفر دیگر هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنید"
-                    }
-                }
-            } else {
-                when {
-                    !countIsFresh -> "You are watching the fireflies tonight"
-                    connectedUsersCount <= 1L -> "1 soul (You) watching the fireflies tonight"
-                    else -> "You and ${connectedUsersCount - 1L} others watching the fireflies tonight"
+        isRunning -> when (LocalHotaruLang.current) {
+            "fa" -> when {
+                !countIsFresh -> "شما هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنید"
+                connectedUsersCount <= 1L -> "۱ نفر (شما) هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنید"
+                else -> {
+                    val others = "%,d".format(Locale.US, connectedUsersCount - 1L).map { c ->
+                        when (c) {
+                            '0' -> '۰'; '1' -> '۱'; '2' -> '۲'; '3' -> '۳'; '4' -> '۴'
+                            '5' -> '۵'; '6' -> '۶'; '7' -> '۷'; '8' -> '۸'; '9' -> '۹'
+                            ',' -> '،'; else -> c
+                        }
+                    }.joinToString("")
+                    "شما و $others نفر دیگر هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنید"
                 }
             }
+            "ru" -> when {
+                !countIsFresh -> "Вы сейчас смотрите на светлячков"
+                connectedUsersCount <= 1L -> "1 человек (вы) сейчас в сети"
+                else -> "Вы и ещё ${connectedUsersCount - 1L} чел. сейчас в сети"
+            }
+            "zh" -> when {
+                !countIsFresh -> "您正在仰望今晚的萤火虫"
+                connectedUsersCount <= 1L -> "1 人（您）正在线"
+                else -> "您和其他 ${connectedUsersCount - 1L} 人正在线"
+            }
+            else -> when {
+                !countIsFresh -> "You are watching the fireflies tonight"
+                connectedUsersCount <= 1L -> "1 soul (You) watching the fireflies tonight"
+                else -> "You and ${connectedUsersCount - 1L} others watching the fireflies tonight"
+            }
         }
-        else -> {
-            // Disconnected. Only a recent observation is described as live; an old
-            // cached figure is shown honestly as last known.
-            if (isPersian) {
-                when {
-                    connectedUsersCount <= 0L -> "کرم‌های شب‌تاب در انتظار شما هستند"
-                    countIsFresh -> "$formattedCount نفر هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنند"
-                    else -> "آخرین آمار: $formattedCount نفر در حال تماشای کرم‌های شب‌تاب"
-                }
-            } else {
-                when {
-                    connectedUsersCount <= 0L -> "The fireflies are waiting for you"
-                    countIsFresh -> "$formattedCount people watching the fireflies tonight"
-                    else -> "Last known: $formattedCount people watching the fireflies"
-                }
+        else -> when (LocalHotaruLang.current) {
+            "fa" -> when {
+                connectedUsersCount <= 0L -> "کرم‌های شب‌تاب در انتظار شما هستند"
+                countIsFresh -> "$formattedCount نفر هم‌اکنون به کرم‌های شب‌تاب نگاه می‌کنند"
+                else -> "آخرین آمار: $formattedCount نفر در حال تماشای کرم‌های شب‌تاب"
+            }
+            "ru" -> when {
+                connectedUsersCount <= 0L -> "Светлячки ждут вашего подключения"
+                countIsFresh -> "$formattedCount чел. сейчас в сети"
+                else -> "Недавно в сети: $formattedCount чел."
+            }
+            "zh" -> when {
+                connectedUsersCount <= 0L -> "萤火虫正在等您连接"
+                countIsFresh -> "当前 $formattedCount 人在线"
+                else -> "最近在线：$formattedCount 人"
+            }
+            else -> when {
+                connectedUsersCount <= 0L -> "The fireflies are waiting for you"
+                countIsFresh -> "$formattedCount people watching the fireflies tonight"
+                else -> "Last known: $formattedCount people watching the fireflies"
             }
         }
     }
@@ -2611,12 +2692,24 @@ private fun HotaruSmartStatusCard(
         else -> NeonCyan
     }
     val headlineText = when {
-        isRunning ->
-            if (isPersian) "مسیر هوشمند و ایمن فعال است" else "Optimal Secure Route Active"
-        isOptimizing ->
-            if (isPersian) "انتخاب بهترین سرور و تنظیمات..." else "Scanning Fastest Server & Settings..."
-        else ->
-            if (isPersian) "انتخاب تمام‌خودکار سرور بر اساس شبکه شما" else "Zero-Config Adaptive Tunnel"
+        isRunning -> tr(
+            "Optimal Secure Route Active",
+            "مسیر هوشمند و ایمن فعال است",
+            "Быстрый защищённый маршрут активен",
+            "最佳安全高速线路已激活",
+        )
+        isOptimizing -> tr(
+            "Scanning Fastest Server & Settings...",
+            "انتخاب بهترین سرور و تنظیمات...",
+            "Поиск лучшего сервера и настроек...",
+            "正在优选最快服务器与参数...",
+        )
+        else -> tr(
+            "Zero-Config Adaptive Tunnel",
+            "انتخاب تمام‌خودکار سرور بر اساس شبکه شما",
+            "Адаптивный туннель без настроек",
+            "零配置自适应加密隧道",
+        )
     }
 
     Surface(
@@ -2648,7 +2741,7 @@ private fun HotaruSmartStatusCard(
                             .background(if (isRunning) HotaruMint else if (isOptimizing) WarmAmber else NeonCyan)
                     )
                     Text(
-                        text = if (isPersian) "هوش مصنوعی مسیر" else "AUTO-PILOT",
+                        text = tr("AUTO-PILOT", "هوش مصنوعی مسیر", "АВТОПИЛОТ", "自动优选"),
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = accentColor,
                             fontWeight = FontWeight.Bold,
@@ -2663,7 +2756,7 @@ private fun HotaruSmartStatusCard(
                     border = BorderStroke(1.dp, HotaruMint.copy(alpha = 0.32f)),
                 ) {
                     Text(
-                        text = if (isPersian) "شیلد ۵گانه فعال" else "5-RULE SHIELD",
+                        text = tr("5-RULE SHIELD", "شیلد ۵گانه فعال", "5-СЛОЙНЫЙ ЩИТ", "五重防护"),
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = HotaruMint,
@@ -2751,10 +2844,11 @@ private fun HotaruSmartStatusCard(
                         }
                     }.joinToString("")
                 } else activeServersCount.toString()
-                if (isPersian) {
-                    "$compactSummary (شامل $formattedServers گره فعال)"
-                } else {
-                    "$compactSummary • $formattedServers nodes"
+                when (LocalHotaruLang.current) {
+                    "fa" -> "$compactSummary (شامل $formattedServers گره فعال)"
+                    "ru" -> "$compactSummary • $formattedServers узлов"
+                    "zh" -> "$compactSummary • $formattedServers 个节点"
+                    else -> "$compactSummary • $formattedServers nodes"
                 }
             } else {
                 compactSummary
@@ -2864,7 +2958,7 @@ private fun FirstRunLanguageDialog(
                         )
                     )
                     Text(
-                        text = "انتخاب زبان برنامه",
+                        text = "انتخاب زبان • Язык • 选择语言",
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = Color.White.copy(alpha = 0.85f),
@@ -2873,7 +2967,7 @@ private fun FirstRunLanguageDialog(
                 }
 
                 Text(
-                    text = "Please choose your preferred language\nلطفاً زبان مورد نظر خود را مشخص کنید",
+                    text = "English • فارسی • Русский • 中文",
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = MutedText,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -3023,6 +3117,130 @@ private fun FirstRunLanguageDialog(
                     }
                 }
 
+                // Option 3: Russian
+                val isRuSelected = selectedLanguage == Language.RUSSIAN.code
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isRuSelected) HotaruMint.copy(alpha = 0.14f) else VoidGalaxyBg,
+                    border = BorderStroke(
+                        width = if (isRuSelected) 1.5.dp else 1.dp,
+                        color = if (isRuSelected) HotaruMint else Color.White.copy(alpha = 0.12f),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { selectedLanguage = Language.RUSSIAN.code },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(text = "🇷🇺", style = MaterialTheme.typography.titleMedium)
+                            Column {
+                                Text(
+                                    text = "Русский (Russian)",
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isRuSelected) Color.White else Color.White.copy(alpha = 0.8f),
+                                    )
+                                )
+                                Text(
+                                    text = "Полностью русский интерфейс",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = MutedText),
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .border(
+                                    width = 2.dp,
+                                    color = if (isRuSelected) HotaruMint else MutedText.copy(alpha = 0.4f),
+                                    shape = CircleShape,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isRuSelected) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(HotaruMint)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Option 4: Simplified Chinese
+                val isZhSelected = selectedLanguage == Language.CHINA.code
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isZhSelected) WarmAmber.copy(alpha = 0.14f) else VoidGalaxyBg,
+                    border = BorderStroke(
+                        width = if (isZhSelected) 1.5.dp else 1.dp,
+                        color = if (isZhSelected) WarmAmber else Color.White.copy(alpha = 0.12f),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { selectedLanguage = Language.CHINA.code },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(text = "🇨🇳", style = MaterialTheme.typography.titleMedium)
+                            Column {
+                                Text(
+                                    text = "简体中文 (Chinese)",
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isZhSelected) Color.White else Color.White.copy(alpha = 0.8f),
+                                    )
+                                )
+                                Text(
+                                    text = "完整简体中文界面",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = MutedText),
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .border(
+                                    width = 2.dp,
+                                    color = if (isZhSelected) WarmAmber else MutedText.copy(alpha = 0.4f),
+                                    shape = CircleShape,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isZhSelected) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(WarmAmber)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Confirm Button
                 Button(
                     onClick = { onConfirmLanguage(selectedLanguage) },
@@ -3036,7 +3254,12 @@ private fun FirstRunLanguageDialog(
                     ),
                 ) {
                     Text(
-                        text = if (selectedLanguage == "fa") "ادامه / CONTINUE" else "CONTINUE / ادامه",
+                        text = when (selectedLanguage) {
+                            "fa" -> "ادامه"
+                            Language.RUSSIAN.code -> "ПРОДОЛЖИТЬ"
+                            Language.CHINA.code -> "继续"
+                            else -> "CONTINUE"
+                        },
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.Black,
                             letterSpacing = 1.sp,
@@ -3082,7 +3305,7 @@ private fun HotaruFooterActionsBar(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = if (isPersian) "درباره ما" else "About",
+                    text = tr("About", "درباره ما", "О программе", "关于"),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelSmall.copy(
@@ -3118,7 +3341,7 @@ private fun HotaruFooterActionsBar(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = if (isPersian) "ارتباط با سازنده" else "Contact Creator",
+                    text = tr("Contact Creator", "ارتباط با سازنده", "Автор", "联系作者"),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelSmall.copy(
@@ -3151,7 +3374,7 @@ private fun HotaruFooterActionsBar(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = if (isPersian) "گیت‌هاب ⭐" else "GitHub ⭐",
+                    text = tr("GitHub ⭐", "گیت‌هاب ⭐", "GitHub ⭐", "点星 ⭐"),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelSmall.copy(
@@ -3183,21 +3406,10 @@ private fun DialogLanguagePill(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "FA",
+                text = hotaruLangBadge(LocalHotaruLang.current),
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = if (isPersian) FontWeight.Bold else FontWeight.Normal,
-                    color = if (isPersian) NeonCyan else MutedText,
-                ),
-            )
-            Text(
-                text = "/",
-                style = MaterialTheme.typography.labelSmall.copy(color = MutedText.copy(alpha = 0.5f)),
-            )
-            Text(
-                text = "EN",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = if (!isPersian) FontWeight.Bold else FontWeight.Normal,
-                    color = if (!isPersian) NeonCyan else MutedText,
+                    fontWeight = FontWeight.Bold,
+                    color = NeonCyan,
                 ),
             )
         }
@@ -3259,7 +3471,7 @@ private fun HotaruUpdateDialog(
                         border = BorderStroke(1.dp, HotaruMint.copy(alpha = 0.5f)),
                     ) {
                         Text(
-                            text = if (isPersian) "🚀 نسخه جدید" else "🚀 NEW RELEASE",
+                            text = tr("🚀 NEW RELEASE", "🚀 نسخه جدید", "🚀 НОВАЯ ВЕРСИЯ", "🚀 新版本发布"),
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = HotaruMint,
@@ -3271,7 +3483,12 @@ private fun HotaruUpdateDialog(
                 }
 
                 Text(
-                    text = if (isPersian) "آپدیت جدید HotaruNet منتشر شد!" else "A New Version of HotaruNet Is Available!",
+                    text = tr(
+                        "A New Version of HotaruNet Is Available!",
+                        "آپدیت جدید HotaruNet منتشر شد!",
+                        "Доступна новая версия HotaruNet!",
+                        "发现 HotaruNet 新版本！",
+                    ),
                     style = MaterialTheme.typography.titleMedium.copy(
                         color = Color.White,
                         fontWeight = FontWeight.ExtraBold,
@@ -3436,9 +3653,9 @@ private fun HotaruUpdateDialog(
                         ),
                     ) {
                         val btnLabel = when {
-                            isDownloading -> if (isPersian) "⏳ در حال دانلود نسخه جدید..." else "⏳ Downloading Update..."
-                            downloadedFile != null -> if (isPersian) "📦 نصب نسخه دانلودشده" else "📦 Install Downloaded APK"
-                            else -> if (isPersian) "⬇️ دانلود و نصب مستقیم" else "⬇️ Download & Install Update"
+                            isDownloading -> tr("⏳ Downloading Update...", "⏳ در حال دانلود نسخه جدید...", "⏳ Загрузка обновления...", "⏳ 正在下载更新...")
+                            downloadedFile != null -> tr("📦 Install Downloaded APK", "📦 نصب نسخه دانلودشده", "📦 Установить APK", "📦 安装已下载的 APK")
+                            else -> tr("⬇️ Download & Install Update", "⬇️ دانلود و نصب مستقیم", "⬇️ Скачать и установить", "⬇️ 下载并直接安装")
                         }
                         Text(
                             text = btnLabel,
@@ -3459,7 +3676,7 @@ private fun HotaruUpdateDialog(
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = NeonCyan),
                     ) {
                         Text(
-                            text = if (isPersian) "🌐 باز کردن صفحه گیت‌هاب" else "🌐 Open GitHub Releases",
+                            text = tr("🌐 Open GitHub Releases", "🌐 باز کردن صفحه گیت‌هاب", "🌐 Открыть GitHub Releases", "🌐 打开 GitHub Releases"),
                             maxLines = 1,
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         )
@@ -3478,7 +3695,7 @@ private fun HotaruUpdateDialog(
                         ),
                     ) {
                         Text(
-                            text = if (isPersian) "⬇️ رفتن به صفحه دانلود" else "⬇️ Open Download Page",
+                            text = tr("⬇️ Open Download Page", "⬇️ رفتن به صفحه دانلود", "⬇️ Страница загрузки", "⬇️ 打开下载页面"),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black),
@@ -3492,7 +3709,7 @@ private fun HotaruUpdateDialog(
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 ) {
                     Text(
-                        text = if (isPersian) "بعداً یادآوری کن" else "Later",
+                        text = tr("Later", "بعداً یادآوری کن", "Позже", "稍后提醒"),
                         style = MaterialTheme.typography.labelMedium.copy(color = MutedText),
                     )
                 }
@@ -3535,7 +3752,7 @@ private fun HotaruAboutDialog(
                 ) {
                     Column {
                         Text(
-                            text = if (isPersian) "درباره HotaruNet" else "About HotaruNet",
+                            text = tr("About HotaruNet", "درباره HotaruNet", "О HotaruNet", "关于 HotaruNet"),
                             style = MaterialTheme.typography.titleMedium.copy(
                                 color = Color.White,
                                 fontWeight = FontWeight.ExtraBold,
@@ -3550,11 +3767,12 @@ private fun HotaruAboutDialog(
                 }
 
                 Text(
-                    text = if (isPersian) {
-                        "HotaruNet یک پروژهٔ رایگان و هوشمند برای دسترسی آزاد به اینترنت است. موتور خودکار برنامه متناسب با اپراتور شما، سریع‌ترین مسیر بین پروتکل‌های ضد‌فیلتر (VLESS REALITY، VMess، Trojan و Shadowsocks روی TCP/WS/XHTTP) را انتخاب می‌کند و هنگام افت سرعت یا قطعی به‌صورت خودکار جابه‌جا می‌شود."
-                    } else {
-                        "HotaruNet is a free, open-source autonomous anti-censorship client. Its Smart Auto-Pilot probes V2Ray-family nodes (VLESS REALITY, VMess, Trojan and Shadowsocks over TCP/XHTTP/WS/TLS) for your network and seamlessly fails over if a node degrades."
-                    },
+                    text = tr(
+                        "HotaruNet is a free, open-source autonomous anti-censorship client. Its Smart Auto-Pilot probes multi-protocol nodes (WARP/MASQUE, VLESS REALITY, XHTTP, WS+TLS, Trojan, Hysteria, TUIC, AnyTLS, ShadowTLS) for your network and seamlessly fails over if a node degrades.",
+                        "HotaruNet یک پروژهٔ رایگان و هوشمند برای دسترسی آزاد به اینترنت است. موتور خودکار برنامه متناسب با اپراتور شما، سریع‌ترین مسیر بین پروتکل‌های ضد‌فیلتر (WARP/MASQUE، VLESS REALITY، XHTTP، Trojan، Hysteria، TUIC و ...) را انتخاب می‌کند و هنگام افت سرعت یا قطعی به‌صورت خودکار جابه‌جا می‌شود.",
+                        "HotaruNet — бесплатный open-source клиент обхода блокировок. Автопилот проверяет современные протоколы (WARP/MASQUE, VLESS REALITY, XHTTP, WS+TLS, Trojan, Hysteria, TUIC, AnyTLS, ShadowTLS) и автоматически переключает маршрут при падении скорости.",
+                        "HotaruNet 是一款免费开源的智能抗审查客户端。自动优选当前网络最快的协议（WARP/MASQUE、VLESS REALITY、XHTTP、WS+TLS、Trojan、Hysteria、TUIC、AnyTLS、ShadowTLS），并在降速时自动无感切换。",
+                    ),
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = Color.White.copy(alpha = 0.88f),
                         lineHeight = 20.sp,
@@ -3567,11 +3785,12 @@ private fun HotaruAboutDialog(
                     border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.38f)),
                 ) {
                     Text(
-                        text = if (isPersian) {
-                            "⭐ حمایت شما باعث ادامهٔ پروژه می‌شود! برای تداوم و رایگان ماندن HotaruNet، لطفاً در صفحهٔ گیت‌هاب پروژه به ما ستاره (Star) بدهید و برای دریافت نسخه‌های جدید در کانال تلگرام ما عضو شوید."
-                        } else {
-                            "⭐ Your support keeps this project alive! Please give HotaruNet a Star on GitHub and join our Telegram channel for updates, news, and community support."
-                        },
+                        text = tr(
+                            "⭐ Your support keeps this project alive! Please give HotaruNet a Star on GitHub and join our Telegram channel for updates, news, and community support.",
+                            "⭐ حمایت شما باعث ادامهٔ پروژه می‌شود! برای تداوم و رایگان ماندن HotaruNet، لطفاً در صفحهٔ گیت‌هاب پروژه به ما ستاره (Star) بدهید و برای دریافت نسخه‌های جدید در کانال تلگرام ما عضو شوید.",
+                            "⭐ Ваша поддержка помогает проекту жить! Поставьте звезду HotaruNet на GitHub и подпишитесь на наш Telegram-канал для получения обновлений.",
+                            "⭐ 您的支持让项目持续免费运行！欢迎在 GitHub 为 HotaruNet 点亮 Star，并加入 Telegram 频道获取更新。",
+                        ),
                         modifier = Modifier.padding(12.dp),
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = WarmAmber.copy(alpha = 0.96f),
@@ -3594,7 +3813,12 @@ private fun HotaruAboutDialog(
                     ),
                 ) {
                     Text(
-                        text = if (isPersian) "⭐ حمایت و ستاره در گیت‌هاب" else "⭐ Give a Star on GitHub",
+                        text = tr(
+                            "⭐ Give a Star on GitHub",
+                            "⭐ حمایت و ستاره در گیت‌هاب",
+                            "⭐ Поставить звезду на GitHub",
+                            "⭐ 在 GitHub 点亮 Star",
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black),
@@ -3611,7 +3835,12 @@ private fun HotaruAboutDialog(
                     border = BorderStroke(1.dp, HotaruMint.copy(alpha = 0.72f)),
                 ) {
                     Text(
-                        text = if (isPersian) "💬 ارتباط با سازنده\n@OneForAllHubBot" else "💬 Contact Creator\n@OneForAllHubBot",
+                        text = tr(
+                            "💬 Contact Creator\n@OneForAllHubBot",
+                            "💬 ارتباط با سازنده\n@OneForAllHubBot",
+                            "💬 Связь с автором\n@OneForAllHubBot",
+                            "💬 联系作者\n@OneForAllHubBot",
+                        ),
                         maxLines = 2,
                         textAlign = TextAlign.Center,
                         lineHeight = 16.sp,
@@ -3632,7 +3861,12 @@ private fun HotaruAboutDialog(
                     border = BorderStroke(1.dp, TelegramBlue.copy(alpha = 0.65f)),
                 ) {
                     Text(
-                        text = if (isPersian) "📢 کانال تلگرام @OneForAllHub" else "📢 Telegram @OneForAllHub",
+                        text = tr(
+                            "📢 Telegram @OneForAllHub",
+                            "📢 کانال تلگرام @OneForAllHub",
+                            "📢 Telegram @OneForAllHub",
+                            "📢 Telegram @OneForAllHub",
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelLarge.copy(
@@ -3649,7 +3883,7 @@ private fun HotaruAboutDialog(
                         .defaultMinSize(minHeight = 40.dp),
                 ) {
                     Text(
-                        text = if (isPersian) "بستن" else "Close",
+                        text = tr("Close", "بستن", "Закрыть", "关闭"),
                         style = MaterialTheme.typography.labelLarge.copy(
                             color = Color.White.copy(alpha = 0.80f),
                             fontWeight = FontWeight.SemiBold,
@@ -3699,7 +3933,12 @@ private fun HotaruFirstConnectDialog(
                         border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.45f)),
                     ) {
                         Text(
-                            text = if (isPersian) "💛 حمایت رایگان از پروژه" else "💛 FREE WAY TO SUPPORT US",
+                            text = tr(
+                                "💛 FREE WAY TO SUPPORT US",
+                                "💛 حمایت رایگان از پروژه",
+                                "💛 БЕСПЛАТНАЯ ПОДДЕРЖКА",
+                                "💛 免费支持本项目",
+                            ),
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = WarmAmber,
@@ -3711,7 +3950,12 @@ private fun HotaruFirstConnectDialog(
                 }
 
                 Text(
-                    text = if (isPersian) "خوشحالیم که HotaruNet همراه شماست!" else "Glad HotaruNet is working for you!",
+                    text = tr(
+                        "Glad HotaruNet is working for you!",
+                        "خوشحالیم که HotaruNet همراه شماست!",
+                        "Рады, что HotaruNet вам помогает!",
+                        "很高兴 HotaruNet 为您带来顺畅体验！",
+                    ),
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.titleMedium.copy(
                         color = Color.White,
@@ -3720,11 +3964,12 @@ private fun HotaruFirstConnectDialog(
                 )
 
                 Text(
-                    text = if (isPersian) {
-                        "HotaruNet کاملاً رایگان، متن‌باز و بدون تبلیغات است و فقط با هدف راحتی شما و دسترسی آزاد و بی‌دردسر به اینترنت ساخته شده.\n\nبرای حمایت از سازنده و ادامهٔ آپدیت‌ها و سرورهای پرسرعت، اصلاً نیازی به پرداخت هیچ هزینه‌ای نیست — تنها یک ستاره (⭐ Star) در گیت‌هاب بزرگ‌ترین انرژی و دلگرمی برای ادامهٔ این مسیر است 💛"
-                    } else {
-                        "HotaruNet is 100% free, open-source, and ad-free — built with care so you can enjoy fast, effortless, unrestricted internet.\n\nYou never need to pay a cent to support this project. Giving us a ⭐ Star on GitHub is completely free and means the world to the creator — it keeps updates and fast servers alive 💛"
-                    },
+                    text = tr(
+                        "HotaruNet is 100% free, open-source, and ad-free — built with care so you can enjoy fast, effortless, unrestricted internet.\n\nYou never need to pay a cent to support this project. Giving us a ⭐ Star on GitHub is completely free and means the world to the creator — it keeps updates and fast servers alive 💛",
+                        "HotaruNet کاملاً رایگان، متن‌باز و بدون تبلیغات است و فقط با هدف راحتی شما و دسترسی آزاد و بی‌دردسر به اینترنت ساخته شده.\n\nبرای حمایت از سازنده و ادامهٔ آپدیت‌ها و سرورهای پرسرعت، اصلاً نیازی به پرداخت هیچ هزینه‌ای نیست — تنها یک ستاره (⭐ Star) در گیت‌هاب بزرگ‌ترین انرژی و دلگرمی برای ادامهٔ این مسیر است 💛",
+                        "HotaruNet на 100% бесплатен, открыт и без рекламы — создан с заботой для вашего удобного и свободного доступа в интернет.\n\nВам не нужно ничего платить, чтобы поддержать проект. Просто поставьте ⭐ Star на GitHub — это бесплатно и даёт автору огромную мотивацию поддерживать обновления и быстрые серверы 💛",
+                        "HotaruNet 完全免费、开源且无广告，只为让您轻松享受高速、自由、无阻的网络体验。\n\n支持本项目无需花一分钱——在 GitHub 上点一颗 ⭐ Star 完全免费，却是对作者持续维护更新和高速节点的最大鼓励 💛",
+                    ),
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = Color.White.copy(alpha = 0.90f),
                         lineHeight = 18.sp,
@@ -3754,11 +3999,12 @@ private fun HotaruFirstConnectDialog(
                         verticalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Text(
-                            text = if (isPersian) {
-                                "📌 آموزش تصویری ستاره دادن در گیت‌هاب (۱۰ ثانیه)"
-                            } else {
-                                "📌 How to Star on GitHub (10 seconds)"
-                            },
+                            text = tr(
+                                "📌 How to Star on GitHub (10 seconds)",
+                                "📌 آموزش تصویری ستاره دادن در گیت‌هاب (۱۰ ثانیه)",
+                                "📌 Как поставить звезду на GitHub (10 сек)",
+                                "📌 GitHub 点亮 Star 图文指南（10 秒）",
+                            ),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 color = WarmAmber,
                                 fontWeight = FontWeight.Bold,
@@ -3872,14 +4118,23 @@ private fun HotaruFirstConnectDialog(
                         }
 
                         // 3 numbered visual steps
-                        val steps = if (isPersian) {
-                            listOf(
+                        val steps = when (LocalHotaruLang.current) {
+                            "fa" -> listOf(
                                 "۱" to "دکمه طلایی پایین را بزنید تا صفحه گیت‌هاب باز شود.",
                                 "۲" to "وارد حساب گیت‌هاب شوید (یا در ۳۰ ثانیه رایگان بسازید).",
                                 "۳" to "در بالای صفحه روی دکمه ⭐ Star کلیک کنید تا طلایی شود!",
                             )
-                        } else {
-                            listOf(
+                            "ru" -> listOf(
+                                "1" to "Нажмите золотую кнопку ниже, чтобы открыть GitHub.",
+                                "2" to "Войдите в GitHub (или создайте бесплатный аккаунт за 30 сек).",
+                                "3" to "Нажмите ⭐ Star вверху справа, чтобы кнопка стала золотой!",
+                            )
+                            "zh" -> listOf(
+                                "1" to "点击下方金色按钮打开我们的 GitHub 项目主页。",
+                                "2" to "登录 GitHub（或 30 秒免费注册账号）。",
+                                "3" to "点击页面右上角的 ⭐ Star 按钮点亮变金即可！",
+                            )
+                            else -> listOf(
                                 "1" to "Tap the gold button below to open our GitHub page.",
                                 "2" to "Sign in to GitHub (or create a free account in 30s).",
                                 "3" to "Tap the ⭐ Star button at the top-right until it turns gold!",
@@ -3935,7 +4190,12 @@ private fun HotaruFirstConnectDialog(
                     ),
                 ) {
                     Text(
-                        text = if (isPersian) "⭐ رفتن به گیت‌هاب و دادن ستاره" else "⭐ Open GitHub & Give a Star",
+                        text = tr(
+                            "⭐ Open GitHub & Give a Star",
+                            "⭐ رفتن به گیت‌هاب و دادن ستاره",
+                            "⭐ Открыть GitHub и поставить звезду",
+                            "⭐ 前往 GitHub 点亮 Star",
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black),
@@ -3956,7 +4216,7 @@ private fun HotaruFirstConnectDialog(
                         border = BorderStroke(1.dp, TelegramBlue.copy(alpha = 0.65f)),
                     ) {
                         Text(
-                            text = if (isPersian) "📢 کانال تلگرام" else "📢 Telegram",
+                            text = tr("📢 Telegram", "📢 کانال تلگرام", "📢 Telegram", "📢 Telegram"),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelMedium.copy(
@@ -3975,7 +4235,7 @@ private fun HotaruFirstConnectDialog(
                         border = BorderStroke(1.dp, HotaruMint.copy(alpha = 0.72f)),
                     ) {
                         Text(
-                            text = if (isPersian) "💬 ارتباط با سازنده" else "💬 Creator",
+                            text = tr("💬 Creator", "💬 ارتباط با سازنده", "💬 Автор", "💬 联系作者"),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelMedium.copy(
@@ -3991,7 +4251,12 @@ private fun HotaruFirstConnectDialog(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = if (isPersian) "شاید بعداً، ممنون 💛" else "Maybe later, thanks 💛",
+                        text = tr(
+                            "Maybe later, thanks 💛",
+                            "شاید بعداً، ممنون 💛",
+                            "Позже, спасибо 💛",
+                            "稍后再说，谢谢 💛",
+                        ),
                         style = MaterialTheme.typography.labelMedium.copy(
                             color = Color.White.copy(alpha = 0.72f),
                             fontWeight = FontWeight.Bold,
@@ -4045,7 +4310,7 @@ private fun HotaruQuickControlsRow(
                 Text(text = "🎮", style = MaterialTheme.typography.labelMedium)
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
-                    text = if (isPersian) "حالت گیمینگ" else "Gaming Mode",
+                    text = tr("Gaming Mode", "حالت گیمینگ", "Игровой режим", "游戏模式"),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
@@ -4062,7 +4327,7 @@ private fun HotaruQuickControlsRow(
                     border = BorderStroke(0.8.dp, WarmAmber.copy(alpha = 0.65f)),
                 ) {
                     Text(
-                        text = if (isPersian) "بتا" else "BETA",
+                        text = tr("BETA", "بتا", "БЕТА", "测试"),
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
@@ -4099,7 +4364,7 @@ private fun HotaruQuickControlsRow(
                 Text(text = "🔀", style = MaterialTheme.typography.labelMedium)
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
-                    text = (if (isPersian) "تونل انتخابی" else "Split Tunnel") + countTxt,
+                    text = tr("Split Tunnel", "تونل انتخابی", "Раздельн. VPN", "分应用代理") + countTxt,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
@@ -4143,7 +4408,7 @@ private fun HotaruGamingBetaDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (isPersian) "🎮 حالت گیمینگ" else "🎮 Gaming Mode",
+                        text = tr("🎮 Gaming Mode", "🎮 حالت گیمینگ", "🎮 Игровой режим", "🎮 游戏模式"),
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -4158,7 +4423,7 @@ private fun HotaruGamingBetaDialog(
                         border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.65f)),
                     ) {
                         Text(
-                            text = if (isPersian) "🧪 بتا" else "🧪 BETA",
+                            text = tr("🧪 BETA", "🧪 بتا", "🧪 БЕТА", "🧪 测试版"),
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -4172,11 +4437,12 @@ private fun HotaruGamingBetaDialog(
                 }
 
                 Text(
-                    text = if (isPersian) {
-                        "در این حالت، هوتارو ابتدا کانفیگ‌هایی که کمترین پینگ (Latency) را روی اینترنت شما دارند لیست می‌کند و سپس با هرکدام به مدت ۱۰ ثانیه پینگ مستمر می‌گیرد تا پایدارترین سرور (کمترین نوسان و بدون پکت‌لاس) را انتخاب کند."
-                    } else {
-                        "Hotaru first shortlists configs with the lowest latency on your network, then pings each candidate continuously for 10 seconds to connect to the server with the highest stability and lowest jitter."
-                    },
+                    text = tr(
+                        "Hotaru first shortlists configs with the lowest latency on your network, then pings each candidate continuously for 10 seconds to connect to the server with the highest stability and lowest jitter.",
+                        "در این حالت، هوتارو ابتدا کانفیگ‌هایی که کمترین پینگ (Latency) را روی اینترنت شما دارند لیست می‌کند و سپس با هرکدام به مدت ۱۰ ثانیه پینگ مستمر می‌گیرد تا پایدارترین سرور (کمترین نوسان و بدون پکت‌لاس) را انتخاب کند.",
+                        "Hotaru сначала отбирает серверы с минимальной задержкой в вашей сети, а затем пингует каждый 10 секунд для выбора маршрута с минимальным джиттером и без потерь пакетов.",
+                        "Hotaru 会先筛选当前网络延迟最低的节点，再对每个候选节点连续 10 秒测速，选出抖动最小、零丢包的最稳游戏线路。",
+                    ),
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = Color.White.copy(alpha = 0.90f),
                         lineHeight = 19.sp,
@@ -4190,11 +4456,12 @@ private fun HotaruGamingBetaDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = if (isPersian) {
-                            "⏱ توجه: به دلیل تست پایداری ۱۰ ثانیه‌ای روی هر سرور و انتخاب بهترین پینگ و استیبلی، زمان اتصال بیشتر از حالت عادی طول می‌کشد (حدود ۳۰ تا ۴۰ ثانیه). همچنین این قابلیت فعلاً در نسخه بتا (آزمایشی) قرار دارد."
-                        } else {
-                            "⏱ Heads up: Because each low-latency candidate is tested for 10 seconds to ensure peak stability, connecting may take longer (~30–40 seconds). This feature is currently in Beta."
-                        },
+                        text = tr(
+                            "⏱ Heads up: Because each low-latency candidate is tested for 10 seconds to ensure peak stability, connecting may take longer (~30–40 seconds). This feature is currently in Beta.",
+                            "⏱ توجه: به دلیل تست پایداری ۱۰ ثانیه‌ای روی هر سرور و انتخاب بهترین پینگ و استیبلی، زمان اتصال بیشتر از حالت عادی طول می‌کشد (حدود ۳۰ تا ۴۰ ثانیه). همچنین این قابلیت فعلاً در نسخه بتا (آزمایشی) قرار دارد.",
+                            "⏱ Внимание: из-за 10-секундной проверки каждого кандидата подключение занимает больше времени (~30–40 сек). Функция в стадии Бета.",
+                            "⏱ 提示：由于需对多个低延迟节点进行 10 秒稳定性测试，连接耗时较长（约 30–40 秒）。当前为 Beta 测试版。",
+                        ),
                         modifier = Modifier.padding(11.dp),
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = WarmAmber,
@@ -4222,10 +4489,10 @@ private fun HotaruGamingBetaDialog(
                         ),
                     ) {
                         Text(
-                            text = if (isPersian) {
-                                if (isVpnRunning) "فعال‌سازی (اعمال در اتصال بعدی)" else "فعال‌سازی حالت گیمینگ"
+                            text = if (isVpnRunning) {
+                                tr("Enable (Next Connect)", "فعال‌سازی (اعمال در اتصال بعدی)", "Включить (след. подкл.)", "开启（下次连接生效）")
                             } else {
-                                if (isVpnRunning) "Enable (Next Connect)" else "Enable Gaming Mode"
+                                tr("Enable Gaming Mode", "فعال‌سازی حالت گیمینگ", "Включить игровой режим", "开启游戏模式")
                             },
                             maxLines = 1,
                             softWrap = false,
@@ -4240,7 +4507,7 @@ private fun HotaruGamingBetaDialog(
                         modifier = Modifier.defaultMinSize(minHeight = 40.dp),
                     ) {
                         Text(
-                            text = if (isPersian) "انصراف" else "Cancel",
+                            text = tr("Cancel", "انصراف", "Отмена", "取消"),
                             style = MaterialTheme.typography.labelLarge.copy(
                                 color = Color.White.copy(alpha = 0.80f),
                                 fontWeight = FontWeight.SemiBold,
@@ -4362,7 +4629,12 @@ private fun HotaruPerAppBypassDialog(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = if (isPersian) "تونل‌سازی انتخابی (Split Tunneling)" else "Split tunneling",
+                        text = tr(
+                            "Split tunneling",
+                            "تونل‌سازی انتخابی (Split Tunneling)",
+                            "Раздельное туннелирование",
+                            "分应用代理 (Split Tunneling)",
+                        ),
                         style = MaterialTheme.typography.titleSmall.copy(
                             color = Color.White,
                             fontWeight = FontWeight.ExtraBold,
@@ -4370,11 +4642,12 @@ private fun HotaruPerAppBypassDialog(
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = if (isPersian) {
-                            "قوانین برای برنامه‌های مشخص. مسیر و DNS هر برنامه همیشه از یک مسیر می‌روند تا آدرس لو نرود."
-                        } else {
-                            "Rules for specific apps. An app's route and DNS queries always take the same path, so the address never leaks outside the tunnel."
-                        },
+                        text = tr(
+                            "Rules for specific apps. An app's route and DNS queries always take the same path, so the address never leaks outside the tunnel.",
+                            "قوانین برای برنامه‌های مشخص. مسیر و DNS هر برنامه همیشه از یک مسیر می‌روند تا آدرس لو نرود.",
+                            "Правила для отдельных приложений. Трафик и DNS всегда идут по одному пути без утечек.",
+                            "为指定应用设置规则。每个应用的流量与 DNS 查询始终走同一路径，防止泄露。",
+                        ),
                         style = MaterialTheme.typography.labelSmall.copy(color = MutedText),
                     )
                 }
@@ -4393,9 +4666,9 @@ private fun HotaruPerAppBypassDialog(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         val modes = listOf(
-                            Triple(SplitTunnelUiMode.Off, if (isPersian) "خاموش" else "Off", 0.72f),
-                            Triple(SplitTunnelUiMode.OnlySelected, if (isPersian) "فقط انتخابی‌ها" else "Only selected", 1.0f),
-                            Triple(SplitTunnelUiMode.AllExceptSelected, if (isPersian) "همه به‌جز انتخابی‌ها" else "All except selected", 1.28f),
+                            Triple(SplitTunnelUiMode.Off, tr("Off", "خاموش", "Выкл", "关闭"), 0.72f),
+                            Triple(SplitTunnelUiMode.OnlySelected, tr("Only selected", "فقط انتخابی‌ها", "Только выбр.", "仅所选"), 1.0f),
+                            Triple(SplitTunnelUiMode.AllExceptSelected, tr("All except selected", "همه به‌جز انتخابی‌ها", "Кроме выбр.", "除所选外"), 1.28f),
                         )
                         modes.forEach { (mode, label, weightVal) ->
                             val selected = splitMode == mode
@@ -4429,21 +4702,24 @@ private fun HotaruPerAppBypassDialog(
 
                 Text(
                     text = when (splitMode) {
-                        SplitTunnelUiMode.Off -> if (isPersian) {
-                            "تونل‌سازی انتخابی خاموش است. همه برنامه‌ها از تونل VPN عبور می‌کنند."
-                        } else {
-                            "Split tunneling is off. All apps go through the VPN tunnel."
-                        }
-                        SplitTunnelUiMode.OnlySelected -> if (isPersian) {
-                            "فقط برنامه‌های انتخاب‌شده از VPN عبور می‌کنند و بقیه مستقیم وصل می‌شوند."
-                        } else {
-                            "Only selected apps go through the VPN tunnel. All other traffic goes directly."
-                        }
-                        SplitTunnelUiMode.AllExceptSelected -> if (isPersian) {
-                            "برنامه‌های انتخاب‌شده مستقیم و بدون VPN وصل می‌شوند و بقیه از تانل عبور می‌کنند."
-                        } else {
-                            "Selected apps bypass VPN and go directly. All other traffic goes through the tunnel."
-                        }
+                        SplitTunnelUiMode.Off -> tr(
+                            "Split tunneling is off. All apps go through the VPN tunnel.",
+                            "تونل‌سازی انتخابی خاموش است. همه برنامه‌ها از تونل VPN عبور می‌کنند.",
+                            "Раздельное туннелирование выключено. Весь трафик идёт через VPN.",
+                            "分应用代理已关闭，所有应用均通过 VPN 隧道。",
+                        )
+                        SplitTunnelUiMode.OnlySelected -> tr(
+                            "Only selected apps go through the VPN tunnel. All other traffic goes directly.",
+                            "فقط برنامه‌های انتخاب‌شده از VPN عبور می‌کنند و بقیه مستقیم وصل می‌شوند.",
+                            "Через VPN идут только выбранные приложения. Остальные — напрямую.",
+                            "仅所选应用走 VPN 隧道，其余应用直连。",
+                        )
+                        SplitTunnelUiMode.AllExceptSelected -> tr(
+                            "Selected apps bypass VPN and go directly. All other traffic goes through the tunnel.",
+                            "برنامه‌های انتخاب‌شده مستقیم و بدون VPN وصل می‌شوند و بقیه از تانل عبور می‌کنند.",
+                            "Выбранные приложения идут напрямую без VPN. Остальные — через туннель.",
+                            "所选应用直连不走 VPN，其余所有流量走隧道。",
+                        )
                     },
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = NeonCyan.copy(alpha = 0.85f),
@@ -4458,7 +4734,7 @@ private fun HotaruPerAppBypassDialog(
                 ) {
                     val countStr = if (isPersian) toPersianDigits(selectedPkgs.size.toString()) else selectedPkgs.size.toString()
                     Text(
-                        text = if (isPersian) "برنامه‌ها ($countStr)" else "APPS ($countStr)",
+                        text = tr("APPS ($countStr)", "برنامه‌ها ($countStr)", "ПРИЛОЖ. ($countStr)", "应用 ($countStr)"),
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = MutedText,
                             fontWeight = FontWeight.ExtraBold,
@@ -4472,7 +4748,7 @@ private fun HotaruPerAppBypassDialog(
                             border = BorderStroke(1.dp, MutedText.copy(alpha = 0.4f)),
                         ) {
                             Text(
-                                text = if (isPersian) "پاکسازی" else "Clear",
+                                text = tr("Clear", "پاکسازی", "Очистить", "清空"),
                                 style = MaterialTheme.typography.labelSmall.copy(color = MutedText),
                             )
                         }
@@ -4485,7 +4761,7 @@ private fun HotaruPerAppBypassDialog(
                     singleLine = true,
                     placeholder = {
                         Text(
-                            text = if (isPersian) "جستجوی نام برنامه..." else "Search apps...",
+                            text = tr("Search apps...", "جستجوی نام برنامه...", "Поиск приложений...", "搜索应用..."),
                             style = MaterialTheme.typography.bodySmall.copy(color = MutedText),
                         )
                     },
@@ -4507,7 +4783,7 @@ private fun HotaruPerAppBypassDialog(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (isPersian) "در حال بارگذاری برنامه‌ها..." else "Loading installed apps...",
+                            text = tr("Loading installed apps...", "در حال بارگذاری برنامه‌ها...", "Загрузка приложений...", "正在加载已安装应用..."),
                             style = MaterialTheme.typography.bodySmall.copy(color = MutedText),
                         )
                     }
@@ -4618,7 +4894,7 @@ private fun HotaruPerAppBypassDialog(
                         modifier = Modifier.weight(0.42f),
                     ) {
                         Text(
-                            text = if (isPersian) "انصراف" else "Cancel",
+                            text = tr("Cancel", "انصراف", "Отмена", "取消"),
                             style = MaterialTheme.typography.labelLarge.copy(
                                 color = Color.White.copy(alpha = 0.80f),
                                 fontWeight = FontWeight.SemiBold,
@@ -4648,7 +4924,7 @@ private fun HotaruPerAppBypassDialog(
                         ),
                     ) {
                         Text(
-                            text = if (isPersian) "ذخیره قوانین" else "Save Rules",
+                            text = tr("Save Rules", "ذخیره قوانین", "Сохранить", "保存规则"),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black),
                         )
                     }
@@ -4810,7 +5086,7 @@ private fun HotaruServerPickerDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isPersian) "سرورهای سالم روی نت شما" else "Working Servers on Your Network",
+                            text = tr("Working Servers on Your Network", "سرورهای سالم روی نت شما", "Рабочие серверы в вашей сети", "当前网络可用服务器"),
                             style = MaterialTheme.typography.titleMedium.copy(
                                 color = Color.White,
                                 fontWeight = FontWeight.Black,
@@ -4995,7 +5271,7 @@ private fun HotaruServerPickerDialog(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp),
                     ) {
                         Text(
-                            text = if (isPersian) "بستن" else "Close",
+                            text = tr("Close", "بستن", "Закрыть", "关闭"),
                             maxLines = 1,
                             style = MaterialTheme.typography.labelMedium.copy(color = Color.White),
                         )

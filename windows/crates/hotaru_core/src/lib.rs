@@ -266,7 +266,12 @@ impl HotaruEngine {
     }
 
     pub fn set_language(&self, lang: &str) {
-        let clean = if lang == "fa" { "fa" } else { "en" };
+        let clean = match lang {
+            "fa" => "fa",
+            "ru" => "ru",
+            "zh" => "zh",
+            _ => "en",
+        };
         mutate_state(|s| {
             s.language = clean.to_string();
             s.first_run_language_chosen = true;

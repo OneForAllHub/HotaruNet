@@ -1,13 +1,13 @@
 <div dir="rtl" align="center">
 
-<img src="V2rayNG/app/src/main/ic_launcher-web.png" alt="لوگوی فیلترشکن هوتارو نت برای اندروید و ویندوز" width="112" height="112" />
+<img src="v2rayNG/V2rayNG/app/src/main/ic_launcher-web.png" alt="لوگوی فیلترشکن هوتارو نت برای اندروید، ویندوز و لینوکس" width="112" height="112" />
 
 # ⚡ HotaruNet (هوتارو نت) — فیلترشکن هوشمند و رایگان اندروید، ویندوز و لینوکس
 
-**کلاینت خودکار، پرسرعت، کم‌مصرف و بدون نیاز به کانفیگ برای اندروید، ویندوز ۱۰ و ۱۱ و لینوکس**  
-*(VLESS REALITY • VMess • Trojan • Shadowsocks • Hysteria 2 • XHTTP • Wintun TUN • Linux .deb/.tar.gz)*
+**کلاینت مولتی‌پروتکل خودکار، پرسرعت، کم‌مصرف و بدون نیاز به کانفیگ برای اندروید، ویندوز ۱۰/۱۱ و لینوکس**  
+*(Cloudflare WARP / MASQUE • VLESS REALITY • XHTTP • WS+TLS • Hysteria 2 • TUIC v5 • AnyTLS • ShadowTLS v3 • Trojan • Shadowsocks • ByeDPI SOS • Xray-core + sing-box)*
 
-🌐 **زبان:** [🇬🇧 English](README.md) | **🇮🇷 فارسی (Persian)**
+🌐 **زبان‌های برنامه:** [🇬🇧 English](README.md) | **🇮🇷 فارسی (Persian)** | **🇷🇺 Русский (روسی)** | **🇨🇳 简体中文 (چینی)**
 
 [![Latest Release](https://img.shields.io/github/v/release/OneForAllHub/HotaruNet?style=for-the-badge&color=00F5D4&logo=github)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-0078D6?style=for-the-badge&logo=windows)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
@@ -64,7 +64,7 @@ HotaruNet به‌صورت کاملاً نیتیو برای **ویندوز (کا�
 
 | بسته دانلودی | سیستم‌عامل و معماری | حجم | مشخصات و کد اعتبارسنجی (SHA-256) |
 | --- | --- | --- | --- |
-| [**`HotaruNet_v2.3.51_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip) | **ویندوز ۱۰ و ۱۱ (۶۴ بیتی)** | **پرتابل** | **نسخه پرتابل و آماده اجرا** (شامل نرم‌افزار اصلی `HotaruNet.exe`، سرویس پیشرفته TUN، کتابخانه بهینه‌شده Xray-core و درایور رسمی Wintun).<br/>`SHA-256: B73E86A17298BECD9A37021F6E615265EB91E07C996B5F45F7C41FE4A913D3B9` |
+| [**`HotaruNet_v2.3.51_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip) | **ویندوز ۱۰ و ۱۱ (۶۴ بیتی)** | **پرتابل** | **نسخه پرتابل و آماده اجرا** (شامل نرم‌افزار اصلی `HotaruNet.exe`، سرویس پیشرفته TUN، کتابخانه بهینه‌شده Xray-core و درایور رسمی Wintun).<br/>`SHA-256: 1B13CBD2A6AC405EA431667E8C81234ED5DBC5BB4D774DE6511D74AFBF0C9E14` |
 
 #### 🚀 راهنمای سریع استفاده در ویندوز:
 1. فایل [**`HotaruNet_v2.3.51_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip) را دانلود کرده و **کل پوشه را کامل از حالت فشرده خارج (Extract) کنید** *(مستقیم از داخل پنجره WinRAR یا فایل ZIP اجرا نکنید تا فایل‌های کنار برنامه شامل `libhotarucore.dll`، `WebView2Loader.dll`، `wintun.dll` و پوشه `assets` به‌درستی بارگذاری شوند)*.
@@ -85,7 +85,7 @@ HotaruNet به‌صورت کاملاً نیتیو برای **ویندوز (کا�
 
 | بسته دانلودی | توزیع هدف | توضیحات و کد اعتبارسنجی (SHA-256) |
 | --- | --- | --- |
-| [**`HotaruNet_v2.3.51_linux_amd64.deb`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_linux_amd64.deb) | **اوبونتو / دبیان (۶۴ بیتی)** | پکیج نصب مستقیم `.deb` با پشتیبانی از پروکسی سیستم در GNOME (`gsettings`) و KDE Plasma (`kwriteconfig5/6`) + حالت بدون پروکسی.<br/>`SHA-256: B73E86A17298BECD9A37021F6E615265EB91E07C996B5F45F7C41FE4A913D3B9` |
+| [**`HotaruNet_v2.3.51_linux_amd64.deb`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_linux_amd64.deb) | **اوبونتو / دبیان (۶۴ بیتی)** | پکیج نصب مستقیم `.deb` با پشتیبانی از پروکسی سیستم در GNOME (`gsettings`) و KDE Plasma (`kwriteconfig5/6`) + حالت بدون پروکسی.<br/>`SHA-256: 1B13CBD2A6AC405EA431667E8C81234ED5DBC5BB4D774DE6511D74AFBF0C9E14` |
 | [**`HotaruNet_v2.3.51_linux_x86_64.tar.gz`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_linux_x86_64.tar.gz) | **تمام توزیع‌های لینوکس** | آرشیو پرتابل (`hotarunet`، `libhotarucore.so`، `assets/`) برای Arch، Fedora، openSUSE و...<br/>`SHA-256: 61D9CC28CFB251D59E26FE4916B78D8ACD59B40BCEEC212E4EB92B277EC1A6EC` |
 
 ---
@@ -240,12 +240,33 @@ HotaruNet با رابط کاربری اختصاصی و موتور هوشمند *
 
 ---
 
+## 🙏 قدردانی از پروژه‌های متن‌باز و سازندگان الهام‌بخش
+
+هوتارو نت بدون زحمات ارزشمند جامعهٔ متن‌باز و توسعه‌دهندگان مستقل آزادی اینترنت ممکن نبود. سپاس و احترام فراوان برای تمام این پروژه‌ها و سازندگان:
+
+- [**2dust / v2rayNG**](https://github.com/2dust/v2rayNG) — معماری پایه کلاینت اندروید و اکوسیستم پروفایل‌ها.
+- [**XTLS / Xray-core**](https://github.com/XTLS/Xray-core) — هسته نسل جدید ضد‌فیلتر `VLESS`، `REALITY`، `Vision` و `XHTTP`.
+- [**SagerNet / sing-box**](https://github.com/SagerNet/sing-box) — پلتفرم جامع پروکسی برای `Hysteria2`، `TUIC v5`، `AnyTLS` و `ShadowTLS v3`.
+- **Cloudflare WARP / MASQUE و Aether** — تانل بدون سرور MASQUE روی HTTP/3 و HTTP/2 با دورزدن DPI/GFW.
+- [**AmneziaVPN / AmneziaWG**](https://github.com/amnezia-vpn/amneziawg-go) — الهام‌بخش مبهم‌سازی WireGuard برای شبکه‌های محدود.
+- [**hufrea / ByeDPI (`ciadpi`)**](https://github.com/hufrea/byedpi) — موتور سبک دور زدن محلی DPI در حالت اضطراری ایزوله (SOS).
+- [**heiher / hev-socks5-tunnel**](https://github.com/heiher/hev-socks5-tunnel) — موتور پرسرعت و کم‌مصرف TUN2SOCKS اندروید.
+- [**Wintun (WireGuard)**](https://www.wintun.net) و [**Tauri 2**](https://v2.tauri.app) — درایور لایه ۳ ویندوز و فریم‌ورک سبک دسکتاپ ویندوز و لینوکس.
+- [**IRCF (`ircfspace`)**](https://github.com/ircfspace) و جوامع متن‌باز آزادی اینترنت در ایران، روسیه و چین.
+
+---
+
 ## 📲 ارتباط و حمایت از پروژه
 
 - **دانلود آخرین نسخه:** [صفحه Releases گیت‌هاب](https://github.com/OneForAllHub/HotaruNet/releases/latest)
 - **کانال رسمی تلگرام:** [@OneForAllHub](https://t.me/OneForAllHub)
+- **ارتباط با سازنده:** [@OneForAllHubBot](https://t.me/OneForAllHubBot)
 - **گزارش باگ و پیشنهادها:** [بخش Issues گیت‌هاب](https://github.com/OneForAllHub/HotaruNet/issues)
 
-ساخته‌شده با Jetpack Compose و Tauri 2 بر پایهٔ هستهٔ متن‌باز Xray-core، درایور Wintun و [2dust/v2rayNG](https://github.com/2dust/v2rayNG) تحت مجوز GPL-3.0.
+---
+
+## 🏷️ هشتگ‌ها و کلیدواژه‌های جستجو (فارسی • English • Русский • 中文)
+
+`#HotaruNet` `#فیلترشکن_رایگان` `#فیلترشکن_پرسرعت` `#فیلترشکن_اندروید` `#فیلترشکن_ویندوز` `#فیلترشکن_لینوکس` `#فیلترشکن_بدون_کانفیگ` `#وارپ` `#ریالیتی` `#دور_زدن_فیلترینگ` `#FreeVPN` `#OpenSourceVPN` `#AntiCensorship` `#CloudflareWARP` `#MASQUE` `#XrayCore` `#SingBox` `#VLESS` `#REALITY` `#Hysteria2` `#TUIC` `#AnyTLS` `#ShadowTLS` `#ByeDPI` `#БесплатныйVPN` `#ОбходБлокировок` `#ОбходDPI` `#VPNдляРоссии` `#免费VPN` `#开源VPN` `#科学上网` `#翻墙工具` `#抗审查`
 
 </div>

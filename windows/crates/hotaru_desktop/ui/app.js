@@ -409,6 +409,290 @@
       stPromptConnect: "اتصال",
       stErrorText: "تست سرعت با خطا مواجه شد. لطفاً اتصال تونل را بررسی کنید و دوباره امتحان کنید.",
     },
+    ru: {
+      brandSub: "УМНЫЙ АВТОПИЛОТ",
+      ready: "АВТОПИЛОТ ГОТОВ",
+      optimizing: "ПОИСК МАРШРУТА...",
+      connected: "ПОДКЛЮЧЕНО",
+      connectedNoProxy: "ПОДКЛЮЧЕНО (БЕЗ ПРОКСИ)",
+      orbConnect: "ПОДКЛЮЧИТЬ",
+      orbOptimizing: "ПОДБОР",
+      orbConnected: "ОТКЛЮЧИТЬ",
+      orbScanLocked: "БЛОК",
+      scanReadyPrefix: "Поиск стабильного сервера",
+      scanUnlockSuffix: "Готово на 100%",
+      idleHint: "Нажмите один раз для быстрого автоподключения",
+      idleHintNoProxy: "Режим без прокси: только локальный туннель (ручная настройка)",
+      scanningHint: "Обновление узлов и проверка реальной скорости...",
+      modeProxy: "Сист. прокси",
+      modeNoProxy: "Без прокси",
+      modeTun: "Режим TUN",
+      autoPilot: "АВТОПИЛОТ",
+      shield: "5-СЛОЙНЫЙ ЩИТ",
+      headIdle: "Адаптивный туннель без настроек",
+      headIdleNoProxy: "Только локальный прокси (система не изменена)",
+      headOpt: "Поиск свежих узлов и тест скорости...",
+      headConn: "Быстрый защищённый маршрут активен",
+      headConnNoProxy: "Локальный прокси активен (системный не тронут)",
+      localProxyTitleActive: "ЛОКАЛЬНЫЕ ПОРТЫ АКТИВНЫ • СИСТ. ПРОКСИ НЕ ИЗМЕНЁН",
+      localProxyTitleSys: "ЛОКАЛЬНЫЕ ПРОКСИ-ПОРТЫ ЗАПУЩЕНЫ",
+      copyLabel: "КОПИР.",
+      copiedLabel: "СКОПИР. ✓",
+      aboutBtn: "О программе",
+      creatorBtn: "Связь с автором",
+      starBtn: "Звезда ⭐",
+      aboutTitle: "О HotaruNet",
+      aboutBody:
+        "HotaruNet — бесплатный open-source клиент обхода блокировок. Автопилот обновляет узлы, проверяет современные протоколы (REALITY, XHTTP, WS+TLS, Trojan, Hysteria, TUIC v5, AnyTLS, ShadowTLS v3 и Cloudflare WARP/MASQUE) и автоматически переключает маршрут при падении скорости.",
+      aboutSupport:
+        "⭐ Ваша поддержка помогает проекту жить! Поставьте звезду HotaruNet на GitHub, напишите автору в Telegram и подпишитесь на наш канал.",
+      starAction: "⭐ Поставить звезду на GitHub",
+      creatorAction: "💬 Связь с автором (@OneForAllHubBot)",
+      tgAction: "📢 Telegram @OneForAllHub",
+      close: "Закрыть",
+      firstBadge: "💛 БЕСПЛАТНАЯ ПОДДЕРЖКА ПРОЕКТА",
+      firstTitle: "Рады, что HotaruNet вам помогает!",
+      firstBody:
+        "HotaruNet на 100% бесплатен, открыт и без рекламы — создан с заботой для вашего удобного и свободного доступа в интернет.\n\nВам не нужно ничего платить, чтобы поддержать проект. Просто поставьте ⭐ Star на GitHub — это бесплатно и даёт автору огромную мотивацию поддерживать обновления и быстрые серверы 💛",
+      firstGuideTitle: "📌 Как поставить звезду на GitHub (10 секунд)",
+      firstStep1: "Нажмите золотую кнопку ниже, чтобы открыть страницу GitHub.",
+      firstStep2: "Войдите в GitHub (или создайте бесплатный аккаунт за 30 сек).",
+      firstStep3: "Нажмите кнопку ⭐ Star в правом верхнем углу, чтобы она стала золотой!",
+      firstStarCta: "⭐ Открыть GitHub и поставить звезду",
+      firstTgShort: "📢 Telegram",
+      firstCreatorShort: "💬 Автор",
+      firstClose: "Позже, спасибо 💛",
+      updateBadge: "🚀 НОВАЯ ВЕРСИЯ",
+      updateTitle: "Доступна новая версия HotaruNet!",
+      updateSummaryFallback:
+        "Ускоренный автопилот, улучшенная стабильность и обновления ядра уже доступны на странице релизов GitHub.",
+      updateAction: "⬇️ СКАЧАТЬ ОБНОВЛЕНИЕ",
+      updateRemind: "Напомнить позже",
+      switchRoute: "Сменить сервер",
+      switchingRoute: "Смена...",
+      connectedMethodPrefix: "Протокол:",
+      gamingBtn: "Игровой режим",
+      gamingBetaChip: "БЕТА",
+      protoMatrixTitle: "ПРОТОКОЛЫ",
+      protoHubTitle: "Центр протоколов и Anti-Fake",
+      protoHubSub: "Проверка реального трафика Web + YouTube по всем протоколам",
+      protoHubLegend: "Нажмите на протокол для фиксации • Web✓ = реальный трафик • YT✓ = YouTube доступен • FAKE = пустой 204",
+      protoDeepScanBtn: "🔍 Полный скан",
+      protoDeepScanningBtn: "⏳ Сканирование...",
+      protoCatStealth: "Скрытность и TLS-маскировка",
+      protoCatQuic: "Высокоскоростной QUIC и UDP",
+      protoCatClassic: "Классическое шифрование",
+      protoCatEmergency: "Аварийный обход DPI (Изолирован)",
+      protoSosSub: "Локальный обход DPI по желанию • Изолирован от основного пула 1+ МБ/с",
+      protoSosOn: "ВКЛ",
+      protoSosOff: "ОПЦИЯ",
+      protoAutoBtn: "АВТО",
+      protoEmergencyOff: "SOS",
+      protoEmergencyOn: "SOS ВКЛ",
+      protoLockHint: "ФИКС.",
+      protoStatusWorking: "ОК",
+      protoStatusTesting: "СКАН",
+      protoStatusDegraded: "МЕДЛ.",
+      protoStatusFake: "ФЕЙК",
+      protoStatusBlocked: "БЛОК",
+      protoStatusIdle: "ГОТОВ",
+      protoStatusUnavailable: "Н/Д",
+      protoNodesSuffix: "узлов",
+      gamingIdleHint: "🎮 Игровой режим (Бета) ВКЛ • 10с тест стабильности пинга",
+      gamingModalTitle: "🎮 Игровой режим",
+      gamingModalBadge: "🧪 ЭКСПЕРИМЕНТАЛЬНАЯ БЕТА",
+      gamingModalBody:
+        "Hotaru сначала отбирает серверы с минимальной задержкой в вашей сети, а затем пингует каждый 10 секунд для выбора маршрута с минимальным джиттером и без потерь пакетов.",
+      gamingModalWarn:
+        "⏱ Внимание: из-за 10-секундной проверки каждого кандидата подключение занимает больше времени (~30–40 сек). Функция в стадии Бета.",
+      gamingEnableBtn: "Включить игровой режим",
+      gamingEnableNextBtn: "Включить (след. подключение)",
+      directAppsBtn: "Раздельное туннелир.",
+      directAppsModalTitle: "Раздельное туннелирование",
+      directAppsModalSub:
+        "Правила для отдельных приложений. Трафик и DNS приложения всегда идут по одному пути без утечек.",
+      splitOff: "Выкл",
+      splitOnly: "Только выбранные",
+      splitExcept: "Все, кроме выбранных",
+      splitDescOff: "Раздельное туннелирование выключено. Весь трафик идёт через VPN.",
+      splitDescOnly: "Через VPN идут только выбранные приложения. Остальной трафик — напрямую.",
+      splitDescExcept: "Выбранные приложения идут напрямую без VPN. Остальные — через туннель.",
+      appsCountPrefix: "ПРИЛОЖ.",
+      browseExe: "📂 Обзор...",
+      clearApps: "Очистить",
+      searchPlaceholder: "Поиск приложения или ввод имени...",
+      cancel: "Отмена",
+      saveApps: "Сохранить",
+      loadingApps: "Поиск установленных программ...",
+      noAppsFound: "Приложения не найдены. Введите имя выше и нажмите +.",
+      aboutSecurityBtn: "🛡️ Почему Windows SmartScreen предупреждает?",
+      secNoticeBadge: "🛡️ ОТКРЫТЫЙ ИСХОДНЫЙ КОД",
+      secNoticeTitle: "Почему Windows показывает «Неизвестный издатель»",
+      secNoticeBody:
+        "HotaruNet — на 100% бесплатное ПО с открытым исходным кодом. Поскольку мы не покупаем дорогой коммерческий EV-сертификат, Windows Defender SmartScreen может показать предупреждение при первом запуске.\n\nЭто НЕ означает, что программа небезопасна. Все сборки прозрачно компилируются из открытого кода.",
+      secNoticeVerifyBox:
+        "✓ 100% Open-Source: github.com/OneForAllHub/HotaruNet\n✓ Проверьте SHA-256 на странице GitHub Releases\n✓ В окне SmartScreen: «Подробнее» → «Выполнить в любом случае»",
+      secNoticeGithubBtn: "🔍 Открыть исходный код и SHA-256",
+      secNoticeCloseBtn: "Понятно, продолжить",
+      speedtestBtn: "Тест скорости",
+      speedtestTitle: "ТЕСТ СКОРОСТИ ТУННЕЛЯ",
+      stPhasePing: "ПИНГ",
+      stPhaseDown: "ЗАГРУЗКА",
+      stPhaseUp: "ОТДАЧА",
+      stPhaseDone: "ГОТОВО",
+      stPhaseError: "ОШИБКА",
+      stPingLbl: "ПИНГ",
+      stDownLbl: "ЗАГРУЗКА",
+      stUpLbl: "ОТДАЧА",
+      stRunAgain: "Повторить",
+      stTesting: "Тест...",
+      stPromptTitle: "Тест скорости туннеля",
+      stPromptBody: "Сначала подключитесь к HotaruNet, чтобы измерить скорость активного туннеля.",
+      stPromptConnect: "Подключить",
+      stErrorText: "Ошибка теста скорости. Проверьте соединение и попробуйте снова.",
+    },
+    zh: {
+      brandSub: "智能自动驾驶",
+      ready: "智能自动驾驶就绪",
+      optimizing: "正在优选线路...",
+      connected: "已连接",
+      connectedNoProxy: "已连接（无系统代理）",
+      orbConnect: "连接",
+      orbOptimizing: "优选中",
+      orbConnected: "断开连接",
+      orbScanLocked: "锁定",
+      scanReadyPrefix: "正在扫描最佳稳定节点",
+      scanUnlockSuffix: "100% 后解锁",
+      idleHint: "一键自动连接当前网络最快节点",
+      idleHintNoProxy: "无代理模式：仅启动本地端口（不修改系统代理）",
+      scanningHint: "正在更新节点并测试真实下载速度...",
+      modeProxy: "系统代理",
+      modeNoProxy: "无代理",
+      modeTun: "TUN 模式",
+      autoPilot: "自动优选",
+      shield: "五重防护",
+      headIdle: "零配置自适应加密隧道",
+      headIdleNoProxy: "仅本地代理服务（不改动系统设置）",
+      headOpt: "正在拉取新节点并实测速度...",
+      headConn: "最佳安全高速线路已激活",
+      headConnNoProxy: "本地代理已就绪（系统代理未更改）",
+      localProxyTitleActive: "本地端口运行中 • 系统代理未更改",
+      localProxyTitleSys: "本地代理端口运行中",
+      copyLabel: "复制",
+      copiedLabel: "已复制 ✓",
+      aboutBtn: "关于",
+      creatorBtn: "联系作者",
+      starBtn: "点星 ⭐",
+      aboutTitle: "关于 HotaruNet",
+      aboutBody:
+        "HotaruNet 是一款 100% 免费开源的智能抗审查客户端。自动优选最新节点，全面支持 REALITY、XHTTP、WS+TLS、Trojan、Hysteria、TUIC v5、AnyTLS、ShadowTLS v3 与 Cloudflare WARP/MASQUE，并在线路变慢时自动无感切换。",
+      aboutSupport:
+        "⭐ 您的支持让项目持续免费运行！欢迎在 GitHub 为 HotaruNet 点亮 Star，或加入 Telegram 频道获取更新。",
+      starAction: "⭐ 在 GitHub 点亮 Star",
+      creatorAction: "💬 联系作者 (@OneForAllHubBot)",
+      tgAction: "📢 Telegram @OneForAllHub",
+      close: "关闭",
+      firstBadge: "💛 免费支持本项目",
+      firstTitle: "很高兴 HotaruNet 为您带来顺畅体验！",
+      firstBody:
+        "HotaruNet 完全免费、开源且无广告，只为让您轻松享受高速、自由、无阻的网络体验。\n\n支持本项目无需花一分钱——在 GitHub 上点一颗 ⭐ Star 完全免费，却是对作者持续维护更新和高速节点的最大鼓励 💛",
+      firstGuideTitle: "📌 GitHub 点亮 Star 图文指南（仅需 10 秒）",
+      firstStep1: "点击下方金色按钮打开我们的 GitHub 项目主页。",
+      firstStep2: "登录 GitHub（或 30 秒免费注册一个账号）。",
+      firstStep3: "点击页面右上角的 ⭐ Star 按钮，点亮变金即可！",
+      firstStarCta: "⭐ 前往 GitHub 点亮 Star",
+      firstTgShort: "📢 Telegram 频道",
+      firstCreatorShort: "💬 联系作者",
+      firstClose: "稍后再说，谢谢 💛",
+      updateBadge: "🚀 新版本发布",
+      updateTitle: "发现 HotaruNet 新版本！",
+      updateSummaryFallback:
+        "更快的智能选路、协议优化与核心升级已在 GitHub Releases 页面就绪。",
+      updateAction: "⬇️ 下载更新",
+      updateRemind: "稍后提醒",
+      switchRoute: "切换线路",
+      switchingRoute: "切换中...",
+      connectedMethodPrefix: "协议:",
+      gamingBtn: "游戏模式",
+      gamingBetaChip: "测试版",
+      protoMatrixTitle: "协议中心",
+      protoHubTitle: "协议健康与反虚假测试中心",
+      protoHubSub: "全协议无跳过实测网页负载与 YouTube 连通性",
+      protoHubLegend: "点击任意协议锁定/解锁 • Web✓ = 真实流量 • YT✓ = YouTube 可达 • FAKE = 空响应",
+      protoDeepScanBtn: "🔍 深度扫描",
+      protoDeepScanningBtn: "⏳ 扫描中...",
+      protoCatStealth: "隐蔽与 TLS 伪装",
+      protoCatQuic: "高速 QUIC 与 UDP",
+      protoCatClassic: "经典加密协议",
+      protoCatEmergency: "应急 DPI 绕过（独立隔离）",
+      protoSosSub: "可选本地 DPI 绕过 • 与主力高速节点池严格隔离",
+      protoSosOn: "已开启",
+      protoSosOff: "可选",
+      protoAutoBtn: "自动",
+      protoEmergencyOff: "SOS",
+      protoEmergencyOn: "SOS 开",
+      protoLockHint: "已锁定",
+      protoStatusWorking: "正常",
+      protoStatusTesting: "检测",
+      protoStatusDegraded: "较慢",
+      protoStatusFake: "虚假",
+      protoStatusBlocked: "受阻",
+      protoStatusIdle: "就绪",
+      protoStatusUnavailable: "无节点",
+      protoNodesSuffix: "个节点",
+      gamingIdleHint: "🎮 游戏模式（测试版）已开启 • 每节点 10 秒稳定性检测",
+      gamingModalTitle: "🎮 游戏模式",
+      gamingModalBadge: "🧪 实验性测试版",
+      gamingModalBody:
+        "Hotaru 会先筛选您当前网络延迟最低的节点，再对每个候选节点连续 10 秒测速，选出抖动最小、零丢包的最稳游戏线路。",
+      gamingModalWarn:
+        "⏱ 提示：由于需对多个低延迟节点进行 10 秒稳定性测试，连接耗时较长（约 30–40 秒）。当前为 Beta 测试版。",
+      gamingEnableBtn: "开启游戏模式",
+      gamingEnableNextBtn: "开启（下次连接生效）",
+      directAppsBtn: "分应用代理",
+      directAppsModalTitle: "分应用代理（Split Tunneling）",
+      directAppsModalSub:
+        "为指定应用设置规则。每个应用的流量与 DNS 查询始终走同一路径，防止泄露。",
+      splitOff: "关闭",
+      splitOnly: "仅所选应用",
+      splitExcept: "除所选应用外全部",
+      splitDescOff: "分应用代理已关闭，所有应用流量均通过 VPN 隧道。",
+      splitDescOnly: "仅所选应用走 VPN 隧道，其余应用直连。",
+      splitDescExcept: "所选应用直连不走 VPN，其余所有流量走隧道。",
+      appsCountPrefix: "应用",
+      browseExe: "📂 浏览...",
+      clearApps: "清空",
+      searchPlaceholder: "搜索应用或输入程序名...",
+      cancel: "取消",
+      saveApps: "保存规则",
+      loadingApps: "正在扫描已安装应用...",
+      noAppsFound: "未找到匹配应用，请在上方输入名称并点击 +。",
+      aboutSecurityBtn: "🛡️ 为什么 Windows SmartScreen 会提示？",
+      secNoticeBadge: "🛡️ 开源透明验证",
+      secNoticeTitle: "为什么 Windows 可能显示“未知发布者”",
+      secNoticeBody:
+        "HotaruNet 是 100% 免费开源软件。由于未购买昂贵的商业 EV 代码签名证书，首次运行时 Windows Defender SmartScreen 可能会提示“未知发布者”。\n\n这并不代表软件不安全，每个版本均由公开源码透明编译生成。",
+      secNoticeVerifyBox:
+        "✓ 100% 开源地址：github.com/OneForAllHub/HotaruNet\n✓ 可在 GitHub Releases 核对 SHA-256 校验值\n✓ 如遇提示：点击“更多信息” → “仍要运行”",
+      secNoticeGithubBtn: "🔍 查看 GitHub 源码与 SHA-256",
+      secNoticeCloseBtn: "知道了，继续",
+      speedtestBtn: "测速",
+      speedtestTitle: "实时隧道测速",
+      stPhasePing: "延迟",
+      stPhaseDown: "下载",
+      stPhaseUp: "上传",
+      stPhaseDone: "完成",
+      stPhaseError: "错误",
+      stPingLbl: "延迟",
+      stDownLbl: "下载",
+      stUpLbl: "上传",
+      stRunAgain: "重新测速",
+      stTesting: "测速中...",
+      stPromptTitle: "隧道测速",
+      stPromptBody: "请先连接 HotaruNet，以便测试当前活动隧道的真实速度。",
+      stPromptConnect: "立即连接",
+      stErrorText: "测速失败，请检查隧道连接后重试。",
+    },
   };
 
   let settings = {
@@ -475,19 +759,17 @@
   const el = (id) => document.getElementById(id);
 
   function cleanReleaseNotes(raw, isFa) {
+    const activeLang = ["en", "fa", "ru", "zh"].includes(settings.language) ? settings.language : (isFa ? "fa" : "en");
+    const fallback = (STRINGS[activeLang] || STRINGS.en).updateSummaryFallback;
     if (!raw || !raw.trim()) {
-      return isFa ? STRINGS.fa.updateSummaryFallback : STRINGS.en.updateSummaryFallback;
+      return fallback;
     }
     const cleaned = raw
       .replace(/\*\*/g, "")
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
       .replace(/^[ \t]*-[ \t]+/gm, "• ")
       .trim();
-    return cleaned.length > 0
-      ? cleaned
-      : isFa
-      ? STRINGS.fa.updateSummaryFallback
-      : STRINGS.en.updateSummaryFallback;
+    return cleaned.length > 0 ? cleaned : fallback;
   }
 
   function toPersianDigits(str) {
@@ -517,13 +799,18 @@
   }
 
   function render() {
-    const isFa = settings.language === "fa";
-    const t = STRINGS[isFa ? "fa" : "en"];
-    document.documentElement.lang = isFa ? "fa" : "en";
+    const lang = ["en", "fa", "ru", "zh"].includes(settings.language) ? settings.language : "en";
+    const isFa = lang === "fa";
+    const t = STRINGS[lang] || STRINGS.en;
+    const langLabels = { en: "🌐 EN", fa: "🌐 FA", ru: "🌐 RU", zh: "🌐 中文" };
+    const langBadgeText = langLabels[lang] || "🌐 EN";
+    document.documentElement.lang = lang;
     document.documentElement.dir = isFa ? "rtl" : "ltr";
 
-    el("langFa").classList.toggle("active", isFa);
-    el("langEn").classList.toggle("active", !isFa);
+    if (el("langBadge")) el("langBadge").textContent = langBadgeText;
+    ["aboutLangToggle", "firstConnLangToggle", "updateLangToggle", "secNoticeLangToggle"].forEach((id) => {
+      if (el(id)) el(id).textContent = langBadgeText;
+    });
     el("brandSub").textContent = t.brandSub;
 
     const isRunning = status.is_running;
@@ -1018,7 +1305,9 @@
   });
 
   async function switchLanguage() {
-    const next = settings.language === "fa" ? "en" : "fa";
+    const order = ["en", "fa", "ru", "zh"];
+    const idx = order.indexOf(settings.language);
+    const next = order[(idx + 1) % order.length];
     try {
       settings = await invoke("set_language", { lang: next });
       render();
@@ -1029,18 +1318,24 @@
   el("aboutLangToggle").addEventListener("click", switchLanguage);
   el("firstConnLangToggle").addEventListener("click", switchLanguage);
 
-  el("chooseEn").addEventListener("click", () => {
-    modalPromptLang = "en";
-    el("chooseEn").classList.add("selected");
-    el("chooseFa").classList.remove("selected");
-    el("confirmLangBtn").textContent = "CONTINUE / ادامه";
-  });
-  el("chooseFa").addEventListener("click", () => {
-    modalPromptLang = "fa";
-    el("chooseFa").classList.add("selected");
-    el("chooseEn").classList.remove("selected");
-    el("confirmLangBtn").textContent = "ادامه / CONTINUE";
-  });
+  function selectModalLang(code) {
+    modalPromptLang = code;
+    const map = { en: "chooseEn", fa: "chooseFa", ru: "chooseRu", zh: "chooseZh" };
+    Object.entries(map).forEach(([k, id]) => {
+      if (el(id)) el(id).classList.toggle("selected", k === code);
+    });
+    const labels = {
+      en: "CONTINUE",
+      fa: "ادامه",
+      ru: "ПРОДОЛЖИТЬ",
+      zh: "继续",
+    };
+    el("confirmLangBtn").textContent = labels[code] || "CONTINUE";
+  }
+  if (el("chooseEn")) el("chooseEn").addEventListener("click", () => selectModalLang("en"));
+  if (el("chooseFa")) el("chooseFa").addEventListener("click", () => selectModalLang("fa"));
+  if (el("chooseRu")) el("chooseRu").addEventListener("click", () => selectModalLang("ru"));
+  if (el("chooseZh")) el("chooseZh").addEventListener("click", () => selectModalLang("zh"));
   el("confirmLangBtn").addEventListener("click", async () => {
     try {
       settings = await invoke("set_language", { lang: modalPromptLang });
@@ -1112,7 +1407,7 @@
 
   function renderDirectAppsModal() {
     const isFa = settings.language === "fa";
-    const t = STRINGS[isFa ? "fa" : "en"];
+    const t = STRINGS[settings.language] || STRINGS.en;
     el("splitModeOff").classList.toggle("active", draftSplitMode === "off");
     el("splitModeOnly").classList.toggle("active", draftSplitMode === "only_selected");
     el("splitModeExcept").classList.toggle("active", draftSplitMode === "all_except_selected");
@@ -1456,7 +1751,7 @@
         const ping = item.best_delay_ms > 0 ? `${item.best_delay_ms}ms` : "";
         const avail = Number(item.available_nodes || 0);
         const nodesTxt = avail > 0
-          ? (isFa ? `${toPersianDigits(avail)} ${t.protoNodesSuffix}` : `${avail} ${avail === 1 ? "node" : t.protoNodesSuffix}`)
+          ? (isFa ? `${toPersianDigits(avail)} ${t.protoNodesSuffix}` : `${avail} ${settings.language === "en" && avail === 1 ? "node" : t.protoNodesSuffix}`)
           : t.protoStatusUnavailable;
         const iso = (s) => (s ? `\u2066${s}\u2069` : "");
         metaDiv.textContent = [nodesTxt, iso(spd), iso(ping)].filter(Boolean).join(" • ");
@@ -1694,13 +1989,7 @@
     el("updateModal").classList.add("hidden");
     updateDismissed = true;
   });
-  el("updateLangToggle").addEventListener("click", async () => {
-    const nextLang = settings.language === "fa" ? "en" : "fa";
-    try {
-      settings = await invoke("set_language", { lang: nextLang });
-      render();
-    } catch (_) {}
-  });
+  el("updateLangToggle").addEventListener("click", switchLanguage);
 
   // Cyber-Anime Torii Gate & Floating Hotaru Fireflies Backdrop
   const canvas = el("backdrop");

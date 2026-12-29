@@ -1,13 +1,13 @@
 <div align="center">
 
-<img src="V2rayNG/app/src/main/ic_launcher-web.png" alt="HotaruNet Autonomous VPN Logo" width="112" height="112" />
+<img src="v2rayNG/V2rayNG/app/src/main/ic_launcher-web.png" alt="HotaruNet Autonomous VPN Logo" width="112" height="112" />
 
 # ⚡ HotaruNet — Autonomous Android, Windows & Linux VPN Client
 
-**Free, Open-Source, Zero-Config Anti-Censorship VPN Client for Android, Windows 10/11 & Linux**  
-*(VLESS REALITY • VMess • Trojan • Shadowsocks • Hysteria 2 • XHTTP • Wintun TUN • Linux .deb/.tar.gz)*
+**Free, Open-Source, Zero-Config Multi-Protocol Anti-Censorship VPN for Android, Windows 10/11 & Linux**  
+*(Cloudflare WARP / MASQUE • VLESS REALITY • XHTTP • WS+TLS • Hysteria 2 • TUIC v5 • AnyTLS • ShadowTLS v3 • Trojan • Shadowsocks • ByeDPI SOS • Xray-core + sing-box)*
 
-🌐 **Language:** **English** | [🇮🇷 فارسی (Persian)](README.fa.md)
+🌐 **UI Languages:** **🇬🇧 English** | **[🇮🇷 فارسی (Persian)](README.fa.md)** | **🇷🇺 Русский (Russian)** | **🇨🇳 简体中文 (Chinese)**
 
 [![Latest Release](https://img.shields.io/github/v/release/OneForAllHub/HotaruNet?style=for-the-badge&color=00F5D4&logo=github)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-0078D6?style=for-the-badge&logo=windows)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
@@ -16,10 +16,6 @@
 [![Downloads](https://img.shields.io/github/downloads/OneForAllHub/HotaruNet/total?style=for-the-badge&color=00E5FF&logo=github)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
 [![Telegram](https://img.shields.io/badge/Telegram-@OneForAllHub-26A5E4?style=for-the-badge&logo=telegram)](https://t.me/OneForAllHub)
 [![License](https://img.shields.io/badge/License-GPL--3.0-A855F7?style=for-the-badge)](LICENSE)
-
-<!-- HOTARU-STATUS-START -->
-![Pool Updated](https://img.shields.io/badge/Status%20Checked-2026--12--29%2001:30%20UTC-22C55E?style=flat-square)
-<!-- HOTARU-STATUS-END -->
 
 [📥 **Download for Windows**](#-download-for-windows-pc--laptop) • [📥 **Download APK for Android**](#-download-for-android-smartphones--tablets) • [📱 **UI & Screenshots**](#-screenshots--bilingual-ui) • [✨ **Features**](#-what-makes-hotarunet-different) • [🔔 **Update Alerts**](#-instant-release-notifications-android--windows-parity) • [🏗️ **Architecture**](ARCHITECTURE.md) • [❓ **FAQ**](#-frequently-asked-questions-faq)
 
@@ -66,7 +62,7 @@ High-performance portable client featuring **3 flexible routing modes**: **Syste
 
 | Release Package | Architecture & OS | Size | Description & SHA-256 Checksum |
 | --- | --- | --- | --- |
-| [**`HotaruNet_v2.3.51_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip) | **Windows 10 / 11 (64-bit)** | **Portable** | **Standalone Portable Archive** (Zero-Install). Includes `HotaruNet.exe`, privileged TUN service, hardened Xray-core DLL, and official Wintun driver.<br/>`SHA-256: B73E86A17298BECD9A37021F6E615265EB91E07C996B5F45F7C41FE4A913D3B9` |
+| [**`HotaruNet_v2.3.51_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip) | **Windows 10 / 11 (64-bit)** | **Portable** | **Standalone Portable Archive** (Zero-Install). Includes `HotaruNet.exe`, privileged TUN service, hardened Xray-core DLL, and official Wintun driver.<br/>`SHA-256: 1B13CBD2A6AC405EA431667E8C81234ED5DBC5BB4D774DE6511D74AFBF0C9E14` |
 
 #### 🚀 Quick Start for Windows:
 1. Download [**`HotaruNet_v2.3.51_windows_x64.zip`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_windows_x64.zip) and **extract the entire ZIP archive** to a folder first *(do not double-click `HotaruNet.exe` directly inside WinRAR / 7-Zip / ZIP preview, so `libhotarucore.dll`, `WebView2Loader.dll`, `wintun.dll`, and `assets/` load side-by-side)*.
@@ -87,7 +83,7 @@ High-performance portable client featuring **3 flexible routing modes**: **Syste
 
 | Release Package | Target Distros | Description & SHA-256 Checksum |
 | --- | --- | --- |
-| [**`HotaruNet_v2.3.51_linux_amd64.deb`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_linux_amd64.deb) | **Ubuntu / Debian (64-bit)** | Native `.deb` package with GNOME (`gsettings`) & KDE Plasma (`kwriteconfig5/6`) system proxy support + No Proxy mode.<br/>`SHA-256: B73E86A17298BECD9A37021F6E615265EB91E07C996B5F45F7C41FE4A913D3B9` |
+| [**`HotaruNet_v2.3.51_linux_amd64.deb`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_linux_amd64.deb) | **Ubuntu / Debian (64-bit)** | Native `.deb` package with GNOME (`gsettings`) & KDE Plasma (`kwriteconfig5/6`) system proxy support + No Proxy mode.<br/>`SHA-256: 1B13CBD2A6AC405EA431667E8C81234ED5DBC5BB4D774DE6511D74AFBF0C9E14` |
 | [**`HotaruNet_v2.3.51_linux_x86_64.tar.gz`**](https://github.com/OneForAllHub/HotaruNet/releases/download/v2.3.51/HotaruNet_v2.3.51_linux_x86_64.tar.gz) | **All Linux x86_64** | Portable archive (`hotarunet`, `libhotarucore.so`, `assets/`) for Arch, Fedora, openSUSE, etc.<br/>`SHA-256: 61D9CC28CFB251D59E26FE4916B78D8ACD59B40BCEEC212E4EB92B277EC1A6EC` |
 
 ---
@@ -257,10 +253,41 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 
 ---
 
-## 📲 Community & Credits
+## 🙏 Open-Source Credits & Acknowledgments
+
+HotaruNet stands on the shoulders of extraordinary open-source projects and independent developers fighting for free, open internet access worldwide. Huge respect and gratitude to all of them:
+
+- [**2dust / v2rayNG**](https://github.com/2dust/v2rayNG) — Foundational Android client architecture and profile ecosystem.
+- [**XTLS / Xray-core**](https://github.com/XTLS/Xray-core) — Next-generation `VLESS`, `REALITY`, `Vision`, and `XHTTP` anti-censorship core.
+- [**SagerNet / sing-box**](https://github.com/SagerNet/sing-box) — Universal proxy platform powering `Hysteria2`, `TUIC v5`, `AnyTLS`, and `ShadowTLS v3`.
+- **Cloudflare WARP / MASQUE & Aether** — Serverless QUIC/HTTP3 & HTTP/2 MASQUE tunneling with GFW/DPI openers.
+- [**AmneziaVPN / AmneziaWG**](https://github.com/amnezia-vpn/amneziawg-go) — Obfuscated WireGuard protocol inspiration for strict DPI networks.
+- [**hufrea / ByeDPI (`ciadpi`)**](https://github.com/hufrea/byedpi) — Lightweight local DPI circumvention engine powering HotaruNet's isolated opt-in Emergency SOS mode.
+- [**heiher / hev-socks5-tunnel**](https://github.com/heiher/hev-socks5-tunnel) — High-performance low-overhead TUN2SOCKS engine for Android.
+- [**Wintun (WireGuard)**](https://www.wintun.net) & [**Tauri 2**](https://v2.tauri.app) — Fast Layer-3 Windows TUN driver and lightweight cross-platform Windows & Linux desktop runtime.
+- [**IRCF (`ircfspace`)**](https://github.com/ircfspace) & the Iranian, Russian, and Chinese internet-freedom open-source communities for continuous censorship research and inspiration.
+
+---
+
+## 📲 Community & Support
 
 - **Official Releases:** [GitHub Releases](https://github.com/OneForAllHub/HotaruNet/releases/latest)
 - **Telegram Community:** [@OneForAllHub](https://t.me/OneForAllHub)
+- **Contact Creator:** [@OneForAllHubBot](https://t.me/OneForAllHubBot)
 - **Bug Reports & Feature Requests:** [GitHub Issues](https://github.com/OneForAllHub/HotaruNet/issues)
 
-Built with Jetpack Compose & Tauri 2, grounded on open-source [Xray-core](https://github.com/XTLS/Xray-core), [Wintun](https://www.wintun.net), and [2dust/v2rayNG](https://github.com/2dust/v2rayNG) under GPL-3.0.
+---
+
+## 🌍 Multilingual Overview & Keywords (EN • فارسی • Русский • 中文)
+
+- **🇬🇧 English:** Free open-source zero-config VPN & anti-censorship client for Android, Windows, and Linux featuring Priority #1 Cloudflare WARP/MASQUE, Xray-core + sing-box dual core, VLESS REALITY, XHTTP, Hysteria2, TUIC v5, AnyTLS, ShadowTLS v3, Split Tunneling, Gaming Mode, and live auto-failover.
+- **🇮🇷 فارسی:** فیلترشکن رایگان، متن‌باز و بدون نیاز به کانفیگ برای اندروید، ویندوز و لینوکس با اولویت هوشمند Cloudflare WARP/MASQUE و پشتیبانی کامل از VLESS REALITY، XHTTP، Hysteria2، TUIC v5، AnyTLS، ShadowTLS، حالت گیمینگ و تونل انتخابی (مناسب ایرانسل، همراه اول، رایتل، شاتل، مخابرات و وای‌فای).
+- **🇷🇺 Русский:** Бесплатный open-source VPN и клиент обхода DPI/блокировок для Android, Windows и Linux без ручной настройки — Cloudflare WARP/MASQUE, VLESS REALITY, XHTTP, Hysteria2, TUIC v5, AnyTLS, ShadowTLS v3, ByeDPI, раздельное туннелирование, YouTube и Telegram без замедления.
+- **🇨🇳 简体中文:** 免费开源、零配置全自动跨平台科学上网抗审查客户端（支持 Android、Windows、Linux），内置 Cloudflare WARP/MASQUE 优先连接与 Xray-core + sing-box 双核引擎，支持 VLESS REALITY、XHTTP、Hysteria2、TUIC v5、AnyTLS、ShadowTLS v3、分应用代理与自动故障切换。
+
+<details>
+<summary><b>🏷️ Discovery Hashtags & Search Tags (EN / FA / RU / ZH)</b></summary>
+
+`#HotaruNet` `#FreeVPN` `#OpenSourceVPN` `#AntiCensorship` `#BypassDPI` `#CloudflareWARP` `#MASQUE` `#XrayCore` `#SingBox` `#VLESS` `#REALITY` `#XHTTP` `#Hysteria2` `#TUIC` `#AnyTLS` `#ShadowTLS` `#ByeDPI` `#AndroidVPN` `#WindowsVPN` `#LinuxVPN` `#ZeroConfigVPN` `#فیلترشکن_رایگان` `#فیلترشکن_پرسرعت` `#فیلترشکن_اندروید` `#فیلترشکن_ویندوز` `#فیلترشکن_لینوکس` `#فیلترشکن_بدون_کانفیگ` `#وارپ` `#ریالیتی` `#دور_زدن_فیلترینگ` `#БесплатныйVPN` `#ОбходБлокировок` `#ОбходDPI` `#VPNдляРоссии` `#YouTubeБезЗамедления` `#VLESSРоссия` `#免费VPN` `#开源VPN` `#科学上网` `#翻墙工具` `#抗审查` `#一键连接`
+
+</details>
