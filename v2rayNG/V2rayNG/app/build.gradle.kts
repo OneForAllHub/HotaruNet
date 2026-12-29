@@ -17,8 +17,8 @@ android {
         applicationId = "com.hotarunet.client"
         minSdk = 24
         targetSdk = 35
-        versionCode = 794
-        versionName = "2.3.51"
+        versionCode = 795
+        versionName = "2.3.52"
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {
