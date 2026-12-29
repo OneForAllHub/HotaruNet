@@ -7,7 +7,7 @@
 **کلاینت مولتی‌پروتکل خودکار، پرسرعت، کم‌مصرف و بدون نیاز به کانفیگ برای اندروید، ویندوز ۱۰/۱۱ و لینوکس**  
 *(Cloudflare WARP / MASQUE • VLESS REALITY • XHTTP • WS+TLS • Hysteria 2 • TUIC v5 • AnyTLS • ShadowTLS v3 • Trojan • Shadowsocks • ByeDPI SOS • Xray-core + sing-box)*
 
-🌐 **زبان‌های برنامه:** [🇬🇧 English](README.md) | **🇮🇷 فارسی (Persian)** | **🇷🇺 Русский (روسی)** | **🇨🇳 简体中文 (چینی)**
+🌐 **زبان صفحه:** [🇬🇧 English](README.md) | **🇮🇷 فارسی (Persian)** | [🇷🇺 Русский (روسی)](README.ru.md) | [🇨🇳 简体中文 (چینی)](README.zh.md)
 
 [![Latest Release](https://img.shields.io/github/v/release/OneForAllHub/HotaruNet?style=for-the-badge&color=00F5D4&logo=github)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-0078D6?style=for-the-badge&logo=windows)](https://github.com/OneForAllHub/HotaruNet/releases/latest)
