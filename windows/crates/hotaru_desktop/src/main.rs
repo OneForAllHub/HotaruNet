@@ -8,6 +8,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{Emitter, Manager, State, WindowEvent};
 
 use hotaru_core::ipc::IpcStatusSnapshot;
+use hotaru_core::smart_engine::ProtocolHealthEntry;
 use hotaru_core::storage::{SplitTunnelMode, TunnelMode};
 use hotaru_core::updater::{check_for_update_silently, UpdateCheckResult};
 use hotaru_core::{HotaruEngine, UiSettingsSnapshot, DEFAULT_SOCKS_PORT};
@@ -26,7 +27,7 @@ struct TrayHandles {
 
 struct AppState {
     engine: Arc<HotaruEngine>,
-    tray: Arc<std::sync::Mutex<Option<TrayHandles>>>,
+    tray: Arc<std::sync::Mutex<Option<Arc<TrayHandles>>>>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -58,7 +59,7 @@ fn build_extended_settings(engine: &HotaruEngine) -> ExtendedSettingsView {
 }
 
 fn sync_tray_labels(
-    tray: &Arc<std::sync::Mutex<Option<TrayHandles>>>,
+    tray: &Arc<std::sync::Mutex<Option<Arc<TrayHandles>>>>,
     lang: &str,
     mode: TunnelMode,
     direct_apps_count: usize,
@@ -66,10 +67,14 @@ fn sync_tray_labels(
     is_running: bool,
     is_optimizing: bool,
 ) {
-    let Ok(guard) = tray.lock() else {
-        return;
+    // Clone the handle out and release the mutex immediately: Tauri menu item setters
+    // dispatch to the main thread and block until it runs. Holding this lock across
+    // those calls can deadlock against a main-thread tray menu handler.
+    let handles = match tray.lock() {
+        Ok(guard) => guard.as_ref().cloned(),
+        Err(_) => None,
     };
-    let Some(h) = guard.as_ref() else {
+    let Some(h) = handles else {
         return;
     };
     let is_fa = lang == "fa";
@@ -117,9 +122,15 @@ fn sync_tray_labels(
             },
             d_lbl,
             if autostart {
-                "✓ اجرا همراه با ویندوز"
-            } else {
+                if cfg!(windows) {
+                    "✓ اجرا همراه با ویندوز"
+                } else {
+                    "✓ اجرا همراه با سیستم"
+                }
+            } else if cfg!(windows) {
                 "  اجرا همراه با ویندوز"
+            } else {
+                "  اجرا همراه با سیستم"
             },
             "خروج کامل",
         )
@@ -157,9 +168,15 @@ fn sync_tray_labels(
             },
             d_lbl,
             if autostart {
-                "✓ Start with Windows"
-            } else {
+                if cfg!(windows) {
+                    "✓ Start with Windows"
+                } else {
+                    "✓ Start with system"
+                }
+            } else if cfg!(windows) {
                 "  Start with Windows"
+            } else {
+                "  Start with system"
             },
             "Quit HotaruNet",
         )
@@ -170,7 +187,17 @@ fn sync_tray_labels(
     let _ = h.switch_route.set_enabled(is_running);
     let _ = h.proxy.set_text(proxy_lbl);
     let _ = h.no_proxy.set_text(no_proxy_lbl);
-    let _ = h.tun.set_text(tun_lbl);
+    if cfg!(windows) {
+        let _ = h.tun.set_text(tun_lbl);
+        let _ = h.tun.set_enabled(true);
+    } else {
+        let _ = h.tun.set_text(if is_fa {
+            "  حالت: TUN (فقط ویندوز)"
+        } else {
+            "  Mode: TUN (Windows only)"
+        });
+        let _ = h.tun.set_enabled(false);
+    }
     let _ = h.direct_apps.set_text(direct_apps_lbl);
     let _ = h.autostart.set_text(autostart_lbl);
     let _ = h.quit.set_text(quit_lbl);
@@ -205,11 +232,12 @@ struct UiStatusView {
     up_bytes: u64,
     connected_users: u64,
     connected_users_updated_at_ms: u64,
-    active_country: String,
+    active_method: String,
     scan_percent: u8,
     scan_running: bool,
     scan_done: bool,
     healthy_count: usize,
+    protocol_health: Vec<ProtocolHealthEntry>,
     error_message: Option<String>,
 }
 
@@ -245,11 +273,12 @@ impl From<IpcStatusSnapshot> for UiStatusView {
             up_bytes: s.up_bytes,
             connected_users: s.connected_users,
             connected_users_updated_at_ms: s.connected_users_updated_at_ms,
-            active_country: s.active_country,
+            active_method: s.active_method,
             scan_percent: s.scan_percent,
             scan_running: s.scan_running,
             scan_done: s.scan_done,
             healthy_count: s.healthy_count,
+            protocol_health: s.protocol_health,
             error_message: s.error_message,
         }
     }
@@ -351,6 +380,18 @@ fn set_gaming_mode(state: State<'_, AppState>, enabled: bool) -> ExtendedSetting
 }
 
 #[tauri::command]
+fn set_protocol_lock(state: State<'_, AppState>, protocol: String) -> ExtendedSettingsView {
+    let _ = state.engine.set_protocol_lock(&protocol);
+    build_extended_settings(&state.engine)
+}
+
+#[tauri::command]
+fn set_emergency_mode(state: State<'_, AppState>, enabled: bool) -> ExtendedSettingsView {
+    let _ = state.engine.set_emergency_mode(enabled);
+    build_extended_settings(&state.engine)
+}
+
+#[tauri::command]
 async fn set_direct_apps(
     state: State<'_, AppState>,
     enabled: bool,
@@ -433,6 +474,11 @@ fn mark_first_connect_shown(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
+fn record_successful_connect(state: State<'_, AppState>) -> u32 {
+    state.engine.record_successful_connect()
+}
+
+#[tauri::command]
 fn mark_security_notice_shown(state: State<'_, AppState>) {
     state.engine.mark_security_notice_shown();
 }
@@ -491,6 +537,11 @@ async fn start_startup_scan(force: Option<bool>) -> Result<(), String> {
         let _ = hotaru_core::smart_engine::run_startup_network_scan(f, None).await;
     });
     Ok(())
+}
+
+#[tauri::command]
+async fn deep_scan_protocols() -> Result<Vec<ProtocolHealthEntry>, String> {
+    Ok(hotaru_core::smart_engine::run_zero_skip_protocol_scan(None, true).await)
 }
 
 #[tauri::command]
@@ -561,19 +612,23 @@ fn is_autostart_enabled() -> bool {
 }
 
 #[cfg(not(windows))]
-fn linux_autostart_file() -> std::path::PathBuf {
+fn linux_autostart_file() -> Option<std::path::PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        });
-    base.join("autostart").join("hotarunet.desktop")
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| std::path::PathBuf::from(h).join(".config"))
+        })?;
+    Some(base.join("autostart").join("hotarunet.desktop"))
 }
 
 #[cfg(not(windows))]
 fn is_autostart_enabled() -> bool {
-    let path = linux_autostart_file();
+    let Some(path) = linux_autostart_file() else {
+        return false;
+    };
     std::fs::read_to_string(path)
         .map(|text| !text.contains("Hidden=true") && text.contains("Exec="))
         .unwrap_or(false)
@@ -649,8 +704,26 @@ fn set_autostart_enabled(enable: bool) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
+fn escape_desktop_exec_arg(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 8);
+    for ch in arg.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '$' => out.push_str("\\$"),
+            '`' => out.push_str("\\`"),
+            '%' => out.push_str("%%"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
 fn set_autostart_enabled(enable: bool) -> Result<(), String> {
-    let path = linux_autostart_file();
+    let Some(path) = linux_autostart_file() else {
+        return Err("HOME and XDG_CONFIG_HOME are unset; cannot configure autostart".to_string());
+    };
     if !enable {
         return match std::fs::remove_file(&path) {
             Ok(_) => Ok(()),
@@ -663,7 +736,7 @@ fn set_autostart_enabled(enable: bool) -> Result<(), String> {
             .map_err(|e| format!("Failed to create autostart directory: {e}"))?;
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let exe_s = exe.to_string_lossy().replace('"', "\\\"");
+    let exe_s = escape_desktop_exec_arg(&exe.to_string_lossy());
     let content = format!(
         "[Desktop Entry]\nType=Application\nName=HotaruNet\nComment=HotaruNet VPN Client\nExec=\"{exe_s}\" --minimized\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
     );
@@ -804,25 +877,64 @@ fn ensure_single_instance() -> bool {
 }
 
 #[cfg(not(windows))]
+static SHOW_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(not(windows))]
+static APP_HANDLE_FOR_SHOW: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+#[cfg(not(windows))]
+static INSTANCE_GUARD: std::sync::OnceLock<std::os::unix::net::UnixListener> =
+    std::sync::OnceLock::new();
+
+#[cfg(not(windows))]
+fn unix_single_instance_path() -> PathBuf {
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir).join("hotarunet-desktop-single-v1.sock");
+    }
+    let user: String = std::env::var("USER")
+        .unwrap_or_else(|_| "user".to_string())
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let safe_user = if user.is_empty() { "user" } else { &user };
+    std::env::temp_dir().join(format!("hotarunet-desktop-single-{safe_user}-v1.sock"))
+}
+
+#[cfg(not(windows))]
 fn ensure_single_instance() -> bool {
-    use std::os::unix::net::{UnixListener, UnixStream};
-    use std::sync::OnceLock;
-    static INSTANCE_GUARD: OnceLock<UnixListener> = OnceLock::new();
-    let path = std::env::temp_dir().join("hotarunet-desktop-single-v1.sock");
+    use std::os::unix::net::UnixStream;
+    let path = unix_single_instance_path();
     if UnixStream::connect(&path).is_ok() {
-        // Existing instance is alive and listening.
+        // Existing instance is alive and listening: it will surface its hidden window.
         return false;
     }
     let _ = std::fs::remove_file(&path);
-    match UnixListener::bind(&path) {
+    match std::os::unix::net::UnixListener::bind(&path) {
         Ok(listener) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            }
             let _ = INSTANCE_GUARD.set(listener);
+            std::thread::spawn(|| {
+                if let Some(listener) = INSTANCE_GUARD.get() {
+                    while let Ok((stream, _)) = listener.accept() {
+                        drop(stream);
+                        if let Some(h) = APP_HANDLE_FOR_SHOW.get() {
+                            let h2 = h.clone();
+                            let _ = h.run_on_main_thread(move || show_main_window(&h2));
+                        } else {
+                            SHOW_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
+                    }
+                }
+            });
             true
         }
         Err(_) => true,
     }
 }
 
+#[cfg(windows)]
 fn is_likely_domestic_windows_app(exe_or_name: &str) -> bool {
     let lower = exe_or_name.to_ascii_lowercase();
     [
@@ -846,6 +958,7 @@ fn is_likely_domestic_windows_app(exe_or_name: &str) -> bool {
     .any(|kw| lower.contains(kw))
 }
 
+#[cfg(windows)]
 fn is_noise_executable(fname_lower: &str) -> bool {
     let skip_exact = [
         "hotarunet.exe",
@@ -886,6 +999,7 @@ fn is_noise_executable(fname_lower: &str) -> bool {
         .any(|p| fname_lower.contains(p))
 }
 
+#[cfg(windows)]
 fn prettify_app_title(stem: &str, parent_dir_name: Option<&str>) -> String {
     let known = match stem.to_ascii_lowercase().as_str() {
         "chrome" => Some("Google Chrome"),
@@ -933,6 +1047,7 @@ fn prettify_app_title(stem: &str, parent_dir_name: Option<&str>) -> String {
     }
 }
 
+#[cfg(windows)]
 fn make_app_entry(full_path: &Path) -> Option<WindowsAppEntry> {
     let fname = full_path.file_name()?.to_string_lossy().to_string();
     let fname_lower = fname.to_ascii_lowercase();
@@ -960,6 +1075,7 @@ fn make_app_entry(full_path: &Path) -> Option<WindowsAppEntry> {
     })
 }
 
+#[cfg(windows)]
 fn scan_app_folder_shallow(root: &Path, max_depth: usize, map: &mut HashMap<String, WindowsAppEntry>) {
     if max_depth == 0 || !root.exists() {
         return;
@@ -1072,9 +1188,6 @@ fn collect_running_user_apps(map: &mut HashMap<String, WindowsAppEntry>) {
         CloseHandle(snap);
     }
 }
-
-#[cfg(not(windows))]
-fn collect_running_user_apps(_map: &mut HashMap<String, WindowsAppEntry>) {}
 
 #[cfg(windows)]
 fn discover_windows_apps() -> Vec<WindowsAppEntry> {
@@ -1280,15 +1393,16 @@ fn browse_for_exe_dialog() -> Option<WindowsAppEntry> {
 
 #[cfg(not(windows))]
 fn browse_for_exe_dialog() -> Option<WindowsAppEntry> {
-    let output = std::process::Command::new("zenity")
-        .args(["--file-selection", "--title=Select Application Binary"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if selected.is_empty() {
-        return None;
-    }
+    let run_picker = |bin: &str, args: &[&str]| -> Option<String> {
+        let output = std::process::Command::new(bin).args(args).output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if selected.is_empty() { None } else { Some(selected) }
+    };
+    let selected = run_picker("zenity", &["--file-selection", "--title=Select Application Binary"])
+        .or_else(|| run_picker("kdialog", &["--getopenfilename", ".", "Select Application Binary"]))?;
     let path = Path::new(&selected);
     let fname = path.file_name()?.to_string_lossy().to_string();
     if fname.to_ascii_lowercase().contains("hotaru") {
@@ -1318,7 +1432,8 @@ fn main() {
 
     let engine = Arc::new(HotaruEngine::new());
     let warmup_engine = engine.clone();
-    let tray_slot = Arc::new(std::sync::Mutex::new(None));
+    let tray_slot: Arc<std::sync::Mutex<Option<Arc<TrayHandles>>>> =
+        Arc::new(std::sync::Mutex::new(None));
     let tray_slot_setup = tray_slot.clone();
 
     tauri::Builder::default()
@@ -1334,16 +1449,20 @@ fn main() {
             set_language,
             set_tunnel_mode,
             set_gaming_mode,
+            set_protocol_lock,
+            set_emergency_mode,
             set_direct_apps,
             set_split_tunnel,
             list_windows_apps,
             pick_windows_exe,
             set_autostart,
             mark_first_connect_shown,
+            record_successful_connect,
             mark_security_notice_shown,
             check_update,
             refresh_feed,
             start_startup_scan,
+            deep_scan_protocols,
             open_external_url,
         ])
         .setup(move |app| {
@@ -1351,6 +1470,45 @@ fn main() {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
                 }
+            }
+
+            #[cfg(not(windows))]
+            {
+                let _ = APP_HANDLE_FOR_SHOW.set(app.handle().clone());
+                if SHOW_REQUESTED.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    show_main_window(app.handle());
+                }
+                // Restore GNOME/KDE system proxy and stop the core when the desktop session
+                // ends, logs out, or the process receives SIGINT/SIGTERM/SIGHUP.
+                let sig_engine = engine.clone();
+                let sig_app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    use tokio::signal::unix::{signal, SignalKind};
+                    let Ok(mut term) = signal(SignalKind::terminate()) else {
+                        return;
+                    };
+                    let mut hangup = signal(SignalKind::hangup()).ok();
+                    let mut interrupt = signal(SignalKind::interrupt()).ok();
+                    loop {
+                        tokio::select! {
+                            _ = term.recv() => break,
+                            _ = async {
+                                match hangup.as_mut() {
+                                    Some(s) => { s.recv().await; }
+                                    None => std::future::pending::<()>().await,
+                                }
+                            } => break,
+                            _ = async {
+                                match interrupt.as_mut() {
+                                    Some(s) => { s.recv().await; }
+                                    None => std::future::pending::<()>().await,
+                                }
+                            } => break,
+                        }
+                    }
+                    sig_engine.shutdown_cleanly().await;
+                    sig_app.exit(0);
+                });
             }
 
             tauri::async_runtime::spawn(async move {
@@ -1383,8 +1541,13 @@ fn main() {
                 true,
                 None::<&str>,
             )?;
+            let tun_label = if cfg!(windows) {
+                "Mode: TUN (Full System)"
+            } else {
+                "Mode: TUN (Windows only)"
+            };
             let tun_item =
-                MenuItem::with_id(app, "mode_tun", "Mode: TUN (Full System)", true, None::<&str>)?;
+                MenuItem::with_id(app, "mode_tun", tun_label, cfg!(windows), None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
             let direct_apps_item = MenuItem::with_id(
                 app,
@@ -1396,7 +1559,11 @@ fn main() {
             let autostart_item = MenuItem::with_id(
                 app,
                 "autostart",
-                "  Start with Windows",
+                if cfg!(windows) {
+                    "  Start with Windows"
+                } else {
+                    "  Start with system"
+                },
                 true,
                 None::<&str>,
             )?;
@@ -1422,7 +1589,7 @@ fn main() {
             )?;
 
             if let Ok(mut g) = tray_slot_setup.lock() {
-                *g = Some(TrayHandles {
+                *g = Some(Arc::new(TrayHandles {
                     show: show_item.clone(),
                     toggle: toggle_item.clone(),
                     switch_route: switch_item.clone(),
@@ -1432,7 +1599,7 @@ fn main() {
                     direct_apps: direct_apps_item.clone(),
                     autostart: autostart_item.clone(),
                     quit: quit_item.clone(),
-                });
+                }));
             }
             let init_sets = engine.settings();
             sync_tray_labels(
@@ -1449,7 +1616,7 @@ fn main() {
             let tray_engine = engine.clone();
             let tray_handles_ev = tray_slot_setup.clone();
 
-            TrayIconBuilder::new()
+            let tray_build = TrayIconBuilder::new()
                 .icon(icon)
                 .tooltip("HotaruNet")
                 .menu(&menu)
@@ -1491,66 +1658,74 @@ fn main() {
                             });
                         }
                         "mode_proxy" => {
-                            if eng.set_tunnel_mode(TunnelMode::SystemProxy).is_ok() {
-                                let s = eng.settings();
-                                sync_tray_labels(
-                                    &tr_c,
-                                    &s.language,
-                                    s.tunnel_mode,
-                                    active_direct_count(&s),
-                                    is_autostart_enabled(),
-                                    false,
-                                    false,
-                                );
-                            }
+                            tauri::async_runtime::spawn(async move {
+                                if eng.set_tunnel_mode(TunnelMode::SystemProxy).is_ok() {
+                                    let s = eng.settings();
+                                    sync_tray_labels(
+                                        &tr_c,
+                                        &s.language,
+                                        s.tunnel_mode,
+                                        active_direct_count(&s),
+                                        is_autostart_enabled(),
+                                        false,
+                                        false,
+                                    );
+                                }
+                            });
                         }
                         "mode_no_proxy" => {
-                            if eng.set_tunnel_mode(TunnelMode::NoProxy).is_ok() {
-                                let s = eng.settings();
-                                sync_tray_labels(
-                                    &tr_c,
-                                    &s.language,
-                                    s.tunnel_mode,
-                                    active_direct_count(&s),
-                                    is_autostart_enabled(),
-                                    false,
-                                    false,
-                                );
-                            }
+                            tauri::async_runtime::spawn(async move {
+                                if eng.set_tunnel_mode(TunnelMode::NoProxy).is_ok() {
+                                    let s = eng.settings();
+                                    sync_tray_labels(
+                                        &tr_c,
+                                        &s.language,
+                                        s.tunnel_mode,
+                                        active_direct_count(&s),
+                                        is_autostart_enabled(),
+                                        false,
+                                        false,
+                                    );
+                                }
+                            });
                         }
                         "mode_tun" => {
-                            if eng.set_tunnel_mode(TunnelMode::Tun).is_ok() {
-                                let s = eng.settings();
-                                sync_tray_labels(
-                                    &tr_c,
-                                    &s.language,
-                                    s.tunnel_mode,
-                                    active_direct_count(&s),
-                                    is_autostart_enabled(),
-                                    false,
-                                    false,
-                                );
-                            }
+                            tauri::async_runtime::spawn(async move {
+                                if eng.set_tunnel_mode(TunnelMode::Tun).is_ok() {
+                                    let s = eng.settings();
+                                    sync_tray_labels(
+                                        &tr_c,
+                                        &s.language,
+                                        s.tunnel_mode,
+                                        active_direct_count(&s),
+                                        is_autostart_enabled(),
+                                        false,
+                                        false,
+                                    );
+                                }
+                            });
                         }
                         "direct_apps" => {
                             show_main_window(app);
                             let _ = app.emit("open-direct-apps", ());
                         }
                         "autostart" => {
-                            let next = !is_autostart_enabled();
-                            if set_autostart_enabled(next).is_ok() {
-                                let s = eng.settings();
-                                let active = eng.is_active_sync();
-                                sync_tray_labels(
-                                    &tr_c,
-                                    &s.language,
-                                    s.tunnel_mode,
-                                    active_direct_count(&s),
-                                    next,
-                                    active,
-                                    false,
-                                );
-                            }
+                            tauri::async_runtime::spawn(async move {
+                                let next = !is_autostart_enabled();
+                                if set_autostart_enabled(next).is_ok() {
+                                    let s = eng.settings();
+                                    let active = eng.is_active_sync();
+                                    sync_tray_labels(
+                                        &tr_c,
+                                        &s.language,
+                                        s.tunnel_mode,
+                                        active_direct_count(&s),
+                                        next,
+                                        active,
+                                        false,
+                                    );
+                                }
+                            });
                         }
                         "quit" => {
                             let app_h = app.clone();
@@ -1562,7 +1737,12 @@ fn main() {
                         _ => {}
                     }
                 })
-                .build(app)?;
+                .build(app);
+            if let Err(e) = tray_build {
+                // A missing AppIndicator runtime must never abort the whole app: System Proxy
+                // and No Proxy modes still work without a tray icon.
+                eprintln!("[HotaruNet] system tray unavailable: {e}");
+            }
 
             Ok(())
         })
@@ -1596,7 +1776,7 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("error running HotaruNet Windows");
+        .expect("error running HotaruNet");
 }
 
 #[cfg(test)]

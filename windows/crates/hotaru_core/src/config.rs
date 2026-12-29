@@ -25,13 +25,17 @@ pub enum ConfigType {
     Trojan,
     Shadowsocks,
     Hysteria2,
+    Hysteria,
+    Tuic,
+    AnyTls,
+    ShadowTls,
     Wireguard,
     Masque,
     CustomOutbound,
 }
 
-pub const DEFAULT_UDP_NOISE_FINAL_MASK: &str =
-    r#"{"udp":[{"type":"noise","settings":{"noise":[{"rand":"10-20","delay":"10-16"}]}}]}"#;
+pub const DEFAULT_UDP_NOISE_FINAL_MASK: &str = r#"{"udp":[{"type":"noise","settings":{"noise":[{"type":"exp","packet":"<b c00000000108><r 8><b 08><r 8><b 004000><r 16-32>","delay":"8-14"},{"type":"exp","packet":"<r 2><b 010000010000000000000377777706676f6f676c6503636f6d0000010001>","delay":"6-12"},{"rand":"10-20","delay":"10-16"}]}}]}"#;
+pub const DEFAULT_TCP_FRAGMENT_FINAL_MASK: &str = r#"{"tcp":[{"type":"fragment","settings":{"packets":"tlshello","length":"16-32","delay":"5-12","maxSplit":"4"}}]}"#;
 pub const DEFAULT_OUTLINE_TCP_FRAGMENT_FINAL_MASK: &str = r#"{"tcp":[{"type":"fragment","settings":{"packets":"1-1","length":"16-32","delay":"5-12","maxSplit":"4"}}]}"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -196,11 +200,38 @@ impl ProfileItem {
         hex::encode(h.finalize())
     }
 
+    pub fn is_aether_masque(&self) -> bool {
+        self.config_type == ConfigType::CustomOutbound
+            && (self.guid == "hotaru_aether_masque"
+                || self.remarks.to_ascii_lowercase().contains("aether masque"))
+    }
+
+    pub fn is_warp_in_warp(&self) -> bool {
+        self.config_type == ConfigType::CustomOutbound
+            && (self.guid.starts_with("hotaru_warp_in_warp")
+                || self.remarks.to_ascii_lowercase().contains("warp-in-warp"))
+    }
+
+    pub fn is_byedpi_sos(&self) -> bool {
+        self.config_type == ConfigType::CustomOutbound
+            && (self.guid == "hotaru_byedpi_sos"
+                || self.remarks.to_ascii_lowercase().contains("byedpi"))
+    }
+
     pub fn transport_tier(&self) -> TransportTier {
         match self.config_type {
-            ConfigType::CustomOutbound => TransportTier::DirectDpiShield,
+            ConfigType::CustomOutbound => {
+                if self.is_warp_in_warp() || self.is_aether_masque() {
+                    TransportTier::WarpDedicated
+                } else {
+                    TransportTier::DirectDpiShield
+                }
+            }
             ConfigType::Wireguard | ConfigType::Masque => TransportTier::WarpDedicated,
-            ConfigType::Hysteria2 => TransportTier::Hysteria2,
+            ConfigType::Hysteria2 | ConfigType::Hysteria | ConfigType::Tuic => {
+                TransportTier::Hysteria2
+            }
+            ConfigType::AnyTls | ConfigType::ShadowTls => TransportTier::RealityVision,
             _ => {
                 if self.network.eq_ignore_ascii_case("xhttp") {
                     TransportTier::Xhttp
@@ -242,7 +273,13 @@ impl ProfileItem {
     pub fn is_fragile_or_bogus(&self) -> bool {
         if matches!(
             self.config_type,
-            ConfigType::CustomOutbound | ConfigType::Wireguard | ConfigType::Masque
+            ConfigType::CustomOutbound
+                | ConfigType::Wireguard
+                | ConfigType::Masque
+                | ConfigType::Tuic
+                | ConfigType::AnyTls
+                | ConfigType::ShadowTls
+                | ConfigType::Hysteria
         ) {
             return false;
         }
@@ -259,9 +296,6 @@ impl ProfileItem {
             && !unbracketed.contains("::")
             && unbracketed.matches(':').count() == 1;
         if srv.is_empty() || malformed_host_port || is_excluded_self_host_or_subnet(srv) {
-            return true;
-        }
-        if self.insecure && self.pinned_ca256.as_deref().unwrap_or("").is_empty() {
             return true;
         }
         let rem = self.remarks.trim();
@@ -289,10 +323,16 @@ impl ProfileItem {
     }
 
     pub fn is_udp_or_complex(&self) -> bool {
-        matches!(
-            self.config_type,
-            ConfigType::Wireguard | ConfigType::Hysteria2 | ConfigType::Masque
-        )
+        self.is_warp_in_warp()
+            || self.is_aether_masque()
+            || matches!(
+                self.config_type,
+                ConfigType::Wireguard
+                    | ConfigType::Hysteria2
+                    | ConfigType::Hysteria
+                    | ConfigType::Tuic
+                    | ConfigType::Masque
+            )
     }
 
     pub fn is_modern_or_outline_ss(&self) -> bool {
@@ -316,6 +356,15 @@ impl ProfileItem {
     }
 
     pub fn describe_method(&self) -> String {
+        if self.is_aether_masque() {
+            return "Cloudflare Aether • MASQUE GFW".to_string();
+        }
+        if self.is_warp_in_warp() {
+            return "Cloudflare WARP-in-WARP • WoW".to_string();
+        }
+        if self.is_byedpi_sos() {
+            return "SOS ByeDPI • Local DPI Split".to_string();
+        }
         if self.guid == "hotaru_direct_dpi_shield" || self.config_type == ConfigType::CustomOutbound
         {
             return "Direct DPI Shield • TLS Fragment".to_string();
@@ -323,7 +372,18 @@ impl ProfileItem {
         let flag = extract_flag_emoji(&self.remarks);
         let rem_lower = self.remarks.to_ascii_lowercase();
         let core = match self.config_type {
-            ConfigType::Masque => "Cloudflare MASQUE • HTTP/3".to_string(),
+            ConfigType::Masque => {
+                if self
+                    .alpn
+                    .as_deref()
+                    .map(|a| a.eq_ignore_ascii_case("h2"))
+                    .unwrap_or(false)
+                {
+                    "Cloudflare MASQUE • HTTP/2 TCP443".to_string()
+                } else {
+                    "Cloudflare MASQUE • HTTP/3".to_string()
+                }
+            }
             ConfigType::Wireguard => {
                 if self.guid.starts_with("hotaru_warp_") || rem_lower.contains("warp") {
                     "Cloudflare WARP • WireGuard".to_string()
@@ -334,6 +394,10 @@ impl ProfileItem {
                 }
             }
             ConfigType::Hysteria2 => "Hysteria 2 • QUIC".to_string(),
+            ConfigType::Hysteria => "Hysteria 1 • QUIC".to_string(),
+            ConfigType::Tuic => "TUIC v5 • QUIC".to_string(),
+            ConfigType::AnyTls => "AnyTLS • TLS".to_string(),
+            ConfigType::ShadowTls => "ShadowTLS v3 • TLS".to_string(),
             ConfigType::Shadowsocks => {
                 let cipher = self.method.as_deref().unwrap_or("").to_ascii_lowercase();
                 if cipher.starts_with("2022-") {
@@ -584,7 +648,11 @@ fn apply_common_query(p: &mut ProfileItem, q: &HashMap<String, String>) {
 
     p.insecure = ["insecure", "allowInsecure", "allow_insecure"]
         .iter()
-        .any(|k| q.get(*k).map(|v| v == "1").unwrap_or(false));
+        .any(|k| {
+            q.get(*k)
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false)
+        });
 
     p.sni = q.get("sni").cloned();
     p.fingerprint = q.get("fp").cloned();
@@ -604,23 +672,11 @@ pub fn is_clean_harvest_uri(uri: &str) -> bool {
     if lower.contains("v2raynplus") || lower.contains("127.0.0.1") || lower.contains("@[") {
         return false;
     }
-    // V2Ray-Only protocol policy: reject removed protocols (WireGuard/WARP, AmneziaWG, MASQUE, Outline/ssconf)
-    if lower.starts_with("wireguard://")
-        || lower.starts_with("wg://")
-        || lower.starts_with("awg://")
-        || lower.starts_with("masque://")
-        || lower.starts_with("ssconf://")
-        || lower.contains("outline=1")
-    {
-        return false;
-    }
-    if lower.contains("security=reality") && lower.contains("allowinsecure=1") {
+    // Reject Outline/ssconf links; Universal Multi-Protocol accepts Xray + sing-box + WARP/MASQUE.
+    if lower.starts_with("ssconf://") || lower.contains("outline=1") || lower.contains("prefix=") {
         return false;
     }
     if let Some(p) = parse_uri(uri) {
-        if matches!(p.config_type, ConfigType::Wireguard | ConfigType::Masque) {
-            return false;
-        }
         if is_excluded_self_host_or_subnet(&p.server) {
             return false;
         }
@@ -682,7 +738,7 @@ fn sanitize_userinfo_url(raw: &str, force_scheme: Option<&str>) -> String {
 }
 
 impl ConfigType {
-    /// Protocols accepted by the HotaruNet auto-feed and smart selector.
+    /// Protocols accepted by the HotaruNet Universal Multi-Protocol selector.
     pub fn is_hotaru_supported(self) -> bool {
         matches!(
             self,
@@ -691,6 +747,20 @@ impl ConfigType {
                 | ConfigType::Trojan
                 | ConfigType::Shadowsocks
                 | ConfigType::Hysteria2
+                | ConfigType::Hysteria
+                | ConfigType::Tuic
+                | ConfigType::AnyTls
+                | ConfigType::ShadowTls
+                | ConfigType::Wireguard
+                | ConfigType::Masque
+        )
+    }
+
+    /// True for protocols routed through the sing-box core rather than Xray-core.
+    pub fn uses_singbox(self) -> bool {
+        matches!(
+            self,
+            ConfigType::Tuic | ConfigType::AnyTls | ConfigType::ShadowTls | ConfigType::Hysteria
         )
     }
 }
@@ -752,12 +822,228 @@ fn parse_hysteria2(raw: &str) -> Option<ProfileItem> {
     Some(p)
 }
 
+fn parse_tuic(raw: &str) -> Option<ProfileItem> {
+    let url = Url::parse(raw).ok()?;
+    let host = url.host_str()?.trim_matches(['[', ']']).to_string();
+    let port = url.port().unwrap_or(443);
+    let uid = percent_decode_raw(url.username());
+    if host.is_empty() || port == 0 || uid.is_empty() {
+        return None;
+    }
+    let mut p = ProfileItem::new(ConfigType::Tuic);
+    p.server = host;
+    p.server_port = port;
+    p.password = raw_userinfo(&url);
+    p.remarks = decode_fragment(url.fragment().unwrap_or(""));
+    let q = query_map(&url);
+    apply_common_query(&mut p, &q);
+    p.network = "quic".to_string();
+    p.security = Some("tls".to_string());
+    if let Some(sni) = q.get("sni").or_else(|| q.get("peer")) {
+        p.sni = Some(sni.clone());
+    }
+    p.mode = q
+        .get("congestion_control")
+        .or_else(|| q.get("cc"))
+        .cloned()
+        .or_else(|| Some("bbr".to_string()));
+    p.header_type = q
+        .get("udp_relay_mode")
+        .cloned()
+        .or_else(|| Some("native".to_string()));
+    Some(p)
+}
+
+fn parse_anytls(raw: &str) -> Option<ProfileItem> {
+    let url = Url::parse(raw).ok()?;
+    let host = url.host_str()?.trim_matches(['[', ']']).to_string();
+    let port = url.port().unwrap_or(443);
+    let pwd = raw_userinfo(&url);
+    if host.is_empty() || port == 0 || pwd.is_empty() {
+        return None;
+    }
+    let mut p = ProfileItem::new(ConfigType::AnyTls);
+    p.server = host;
+    p.server_port = port;
+    p.password = pwd;
+    p.remarks = decode_fragment(url.fragment().unwrap_or(""));
+    let q = query_map(&url);
+    apply_common_query(&mut p, &q);
+    p.network = "tcp".to_string();
+    p.security = Some("tls".to_string());
+    if let Some(sni) = q.get("sni").or_else(|| q.get("peer")) {
+        p.sni = Some(sni.clone());
+    }
+    Some(p)
+}
+
+fn parse_shadowtls(raw: &str) -> Option<ProfileItem> {
+    let url = Url::parse(raw).ok()?;
+    let host = url.host_str()?.trim_matches(['[', ']']).to_string();
+    let port = url.port().unwrap_or(443);
+    let q = query_map(&url);
+    let pwd = {
+        let u = raw_userinfo(&url);
+        if !u.is_empty() {
+            u
+        } else {
+            q.get("password").cloned().unwrap_or_default()
+        }
+    };
+    if host.is_empty() || port == 0 || pwd.is_empty() {
+        return None;
+    }
+    let mut p = ProfileItem::new(ConfigType::ShadowTls);
+    p.server = host;
+    p.server_port = port;
+    p.password = pwd;
+    p.remarks = decode_fragment(url.fragment().unwrap_or(""));
+    apply_common_query(&mut p, &q);
+    p.network = "tcp".to_string();
+    p.security = Some("tls".to_string());
+    p.mode = q
+        .get("version")
+        .or_else(|| q.get("v"))
+        .cloned()
+        .or_else(|| Some("3".to_string()));
+    if let Some(sni) = q.get("sni").or_else(|| q.get("host")) {
+        p.sni = Some(sni.clone());
+    }
+    Some(p)
+}
+
+fn parse_hysteria1(raw: &str) -> Option<ProfileItem> {
+    let url = Url::parse(raw).ok()?;
+    let host = url.host_str()?.trim_matches(['[', ']']).to_string();
+    let port = url.port().unwrap_or(443);
+    let q = query_map(&url);
+    let auth = {
+        let u = raw_userinfo(&url);
+        if !u.is_empty() {
+            u
+        } else {
+            q.get("auth").cloned().unwrap_or_default()
+        }
+    };
+    if host.is_empty() || port == 0 || auth.is_empty() {
+        return None;
+    }
+    let mut p = ProfileItem::new(ConfigType::Hysteria);
+    p.server = host;
+    p.server_port = port;
+    p.password = auth;
+    p.remarks = decode_fragment(url.fragment().unwrap_or(""));
+    apply_common_query(&mut p, &q);
+    p.network = "quic".to_string();
+    p.security = Some("tls".to_string());
+    if let Some(sni) = q.get("peer").or_else(|| q.get("sni")) {
+        p.sni = Some(sni.clone());
+    }
+    p.bandwidth_up = q.get("upmbps").or_else(|| q.get("up")).cloned();
+    p.bandwidth_down = q.get("downmbps").or_else(|| q.get("down")).cloned();
+    p.obfs = q.get("obfsParam").or_else(|| q.get("obfs")).cloned();
+    Some(p)
+}
+
+fn parse_wireguard(raw: &str) -> Option<ProfileItem> {
+    let is_awg = raw.to_ascii_lowercase().starts_with("awg://");
+    let sanitized = sanitize_userinfo_url(raw, Some("wireguard"));
+    let url = Url::parse(&sanitized).ok()?;
+    let host = url.host_str()?.trim_matches(['[', ']']).to_string();
+    let port = url.port().unwrap_or(2408);
+    let secret = raw_userinfo(&url).replace(' ', "+");
+    let q = query_map(&url);
+    let pub_key = q
+        .get("publickey")
+        .or_else(|| q.get("pbk"))
+        .or_else(|| q.get("public_key"))
+        .map(|s| s.replace(' ', "+"))
+        .unwrap_or_default();
+    if host.is_empty() || port == 0 || secret.is_empty() || pub_key.is_empty() {
+        return None;
+    }
+    let mut p = ProfileItem::new(ConfigType::Wireguard);
+    p.server = host;
+    p.server_port = port;
+    p.secret_key = Some(secret);
+    p.public_key = Some(pub_key);
+    p.pre_shared_key = q
+        .get("presharedkey")
+        .or_else(|| q.get("psk"))
+        .map(|s| s.replace(' ', "+"));
+    p.local_address = q
+        .get("address")
+        .cloned()
+        .or_else(|| Some("172.16.0.2/32".to_string()));
+    p.reserved = q.get("reserved").cloned();
+    p.mtu = q
+        .get("mtu")
+        .and_then(|s| s.parse::<u16>().ok())
+        .map(|m| m.clamp(1200, 1500))
+        .or(Some(1280));
+    p.network = if is_awg { "awg" } else { "wg" }.to_string();
+    p.final_mask = q
+        .get("fm")
+        .or_else(|| q.get("finalmask"))
+        .cloned()
+        .or_else(|| {
+            if is_awg {
+                Some(DEFAULT_UDP_NOISE_FINAL_MASK.to_string())
+            } else {
+                None
+            }
+        });
+    p.remarks = decode_fragment(url.fragment().unwrap_or(""));
+    Some(p)
+}
+
+fn parse_masque(raw: &str) -> Option<ProfileItem> {
+    let sanitized = sanitize_userinfo_url(raw, Some("masque"));
+    let url = Url::parse(&sanitized).ok()?;
+    let host = url.host_str()?.trim_matches(['[', ']']).to_string();
+    let port = url.port().unwrap_or(443);
+    let secret = raw_userinfo(&url).replace(' ', "+");
+    let q = query_map(&url);
+    let pub_key = q
+        .get("pbk")
+        .or_else(|| q.get("publickey"))
+        .or_else(|| q.get("public_key"))
+        .map(|s| s.replace(' ', "+"))
+        .unwrap_or_default();
+    if host.is_empty() || port == 0 || ((secret.is_empty() || pub_key.is_empty()) && q.get("path").is_none()) {
+        return None;
+    }
+    let mut p = ProfileItem::new(ConfigType::Masque);
+    p.server = host;
+    p.server_port = port;
+    if !secret.is_empty() {
+        p.secret_key = Some(secret);
+    }
+    if !pub_key.is_empty() {
+        p.public_key = Some(pub_key);
+    }
+    p.local_address = q
+        .get("address")
+        .cloned()
+        .or_else(|| Some("172.16.0.2/32".to_string()));
+    p.sni = q
+        .get("sni")
+        .or_else(|| q.get("host"))
+        .cloned()
+        .or_else(|| Some("consumer-masque.cloudflareclient.com".to_string()));
+    p.host = q.get("host").cloned();
+    p.path = q.get("path").cloned();
+    p.alpn = q.get("alpn").cloned().or_else(|| Some("h3".to_string()));
+    p.network = "masque".to_string();
+    p.security = Some("tls".to_string());
+    p.final_mask = q.get("fm").or_else(|| q.get("finalmask")).cloned();
+    p.remarks = decode_fragment(url.fragment().unwrap_or(""));
+    Some(p)
+}
+
 pub fn parse_uri(raw: &str) -> Option<ProfileItem> {
     let trimmed = trim_extracted_uri_suffix(raw);
     let lower = trimmed.to_ascii_lowercase();
-    // Hard protocol cut: only V2Ray-family node schemes are accepted.
-    // WireGuard/AmneziaWG/Hysteria2/MASQUE and WireGuard `.conf` blocks return
-    // None here even if a legacy source still contains them.
     let mut item = if lower.starts_with("vless://") {
         parse_vless(trimmed)?
     } else if lower.starts_with("vmess://") {
@@ -768,6 +1054,21 @@ pub fn parse_uri(raw: &str) -> Option<ProfileItem> {
         parse_ss(trimmed)?
     } else if lower.starts_with("hysteria2://") || lower.starts_with("hy2://") {
         parse_hysteria2(trimmed)?
+    } else if lower.starts_with("hysteria://") {
+        parse_hysteria1(trimmed)?
+    } else if lower.starts_with("tuic://") {
+        parse_tuic(trimmed)?
+    } else if lower.starts_with("anytls://") {
+        parse_anytls(trimmed)?
+    } else if lower.starts_with("shadowtls://") {
+        parse_shadowtls(trimmed)?
+    } else if lower.starts_with("wireguard://")
+        || lower.starts_with("wg://")
+        || lower.starts_with("awg://")
+    {
+        parse_wireguard(trimmed)?
+    } else if lower.starts_with("masque://") {
+        parse_masque(trimmed)?
     } else {
         return None;
     };
@@ -889,7 +1190,8 @@ fn parse_vmess(raw: &str) -> Option<ProfileItem> {
     p.sni = vj.sni;
     p.fingerprint = vj.fp;
     p.alpn = vj.alpn;
-    p.insecure = value_as_string(vj.insecure.as_ref()) == "1";
+    let insec_val = value_as_string(vj.insecure.as_ref());
+    p.insecure = insec_val == "1" || insec_val.eq_ignore_ascii_case("true");
     p.verify_peer_cert_by_name = vj.vcn;
     p.pinned_ca256 = vj.pcs;
     Some(p)
@@ -1005,7 +1307,15 @@ pub fn extract_uris_from_text(text: &str) -> Vec<String> {
             || lower.starts_with("trojan://")
             || lower.starts_with("ss://")
             || lower.starts_with("hysteria2://")
-            || lower.starts_with("hy2://"))
+            || lower.starts_with("hy2://")
+            || lower.starts_with("hysteria://")
+            || lower.starts_with("tuic://")
+            || lower.starts_with("anytls://")
+            || lower.starts_with("shadowtls://")
+            || lower.starts_with("wireguard://")
+            || lower.starts_with("wg://")
+            || lower.starts_with("awg://")
+            || lower.starts_with("masque://"))
             && seen.insert(candidate.to_string())
         {
             out.push(candidate.to_string());
@@ -1050,10 +1360,87 @@ pub fn create_direct_dpi_profile() -> ProfileItem {
     p
 }
 
+pub fn create_aether_masque_profile(port: u16) -> ProfileItem {
+    let mut p = ProfileItem::new(ConfigType::CustomOutbound);
+    p.guid = "hotaru_aether_masque".to_string();
+    p.remarks = "HotaruNet #000 | Aether MASQUE | GFW Opener (SOCKS5)".to_string();
+    p.server = "127.0.0.1".to_string();
+    p.server_port = port;
+    // Xray-core v26+ requires flat `settings.address` / `settings.port` for `socks` outbounds
+    // (legacy `settings.servers` was removed and fails JSON config loading).
+    p.custom_outbound_json = Some(
+        json!({
+            "tag": "proxy",
+            "protocol": "socks",
+            "settings": {
+                "address": "127.0.0.1",
+                "port": port
+            }
+        })
+        .to_string(),
+    );
+    p
+}
+
+pub fn create_byedpi_sos_profile(port: u16) -> ProfileItem {
+    let mut p = ProfileItem::new(ConfigType::CustomOutbound);
+    p.guid = "hotaru_byedpi_sos".to_string();
+    p.remarks = "HotaruNet #000 | SOS ByeDPI | Local DPI Split (SOCKS5)".to_string();
+    p.server = "127.0.0.1".to_string();
+    p.server_port = port;
+    p.custom_outbound_json = Some(
+        json!({
+            "tag": "proxy",
+            "protocol": "socks",
+            "targetStrategy": "UseIPv4",
+            "settings": {
+                "address": "127.0.0.1",
+                "port": port
+            }
+        })
+        .to_string(),
+    );
+    p
+}
+
+fn is_loopback_local_proxy(p: &ProfileItem) -> bool {
+    p.is_aether_masque()
+        || p.is_byedpi_sos()
+        || matches!(p.server.trim(), "127.0.0.1" | "::1" | "localhost")
+}
+
+pub fn build_outbounds_json(p: &ProfileItem, bind_interface: Option<&str>) -> Option<Vec<Value>> {
+    let eff_bind = if is_loopback_local_proxy(p) {
+        None
+    } else {
+        bind_interface
+    };
+    if p.config_type == ConfigType::CustomOutbound {
+        let v: Value = serde_json::from_str(p.custom_outbound_json.as_deref()?).ok()?;
+        if let Value::Array(mut arr) = v {
+            if arr.is_empty() {
+                return None;
+            }
+            if let Some(iface) = eff_bind.filter(|s| !s.is_empty()) {
+                if let Some(last) = arr.last_mut() {
+                    last["streamSettings"]["sockopt"]["interface"] = Value::String(iface.to_string());
+                }
+            }
+            return Some(arr);
+        }
+    }
+    build_outbound_json(p, eff_bind).map(|v| vec![v])
+}
+
 pub fn build_outbound_json(p: &ProfileItem, bind_interface: Option<&str>) -> Option<Value> {
+    let eff_bind = if is_loopback_local_proxy(p) {
+        None
+    } else {
+        bind_interface
+    };
     if p.config_type == ConfigType::CustomOutbound {
         let mut v: Value = serde_json::from_str(p.custom_outbound_json.as_deref()?).ok()?;
-        if let Some(iface) = bind_interface.filter(|s| !s.is_empty()) {
+        if let Some(iface) = eff_bind.filter(|s| !s.is_empty()) {
             v["streamSettings"]["sockopt"]["interface"] = Value::String(iface.to_string());
         }
         return Some(v);
@@ -1195,11 +1582,18 @@ pub fn build_outbound_json(p: &ProfileItem, bind_interface: Option<&str>) -> Opt
         if let Some(iface) = bind_interface.filter(|s| !s.is_empty()) {
             stream["sockopt"] = json!({ "interface": iface });
         }
+        let is_masque_h2 = alpn.iter().any(|a| a.eq_ignore_ascii_case("h2"))
+            && !alpn.iter().any(|a| a.eq_ignore_ascii_case("h3"));
+        let default_fm = if is_masque_h2 {
+            DEFAULT_TCP_FRAGMENT_FINAL_MASK
+        } else {
+            DEFAULT_UDP_NOISE_FINAL_MASK
+        };
         let fm_str = p
             .final_mask
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or(DEFAULT_UDP_NOISE_FINAL_MASK);
+            .unwrap_or(default_fm);
         if let Ok(fm) = serde_json::from_str::<Value>(fm_str) {
             stream["finalmask"] = fm;
         }
@@ -1320,10 +1714,10 @@ pub fn build_outbound_json(p: &ProfileItem, bind_interface: Option<&str>) -> Opt
             if up.is_some() || down.is_some() {
                 let mut qp = json!({ "congestion": "brutal" });
                 if let Some(u) = up {
-                    qp["brutalUp"] = json!(u);
+                    qp["brutalUp"] = json!(normalize_hysteria_bandwidth(u));
                 }
                 if let Some(d) = down {
-                    qp["brutalDown"] = json!(d);
+                    qp["brutalDown"] = json!(normalize_hysteria_bandwidth(d));
                 }
                 fm["quicParams"] = qp;
             }
@@ -1562,9 +1956,9 @@ fn build_stream_settings(
                     .collect()
             })
         };
-        let mut sec_obj = json!({
-            "allowInsecure": p.insecure && p.pinned_ca256.as_deref().unwrap_or("").is_empty(),
-        });
+        let mut sec_obj = json!({});
+        // Xray-core 26 hard-fails (rc=23) if `allowInsecure` is present in tlsSettings;
+        // accept allowInsecure URIs at parse time and rely on pinnedPeerCertSha256/verifyPeerCertByName.
         if !sni.is_empty() {
             sec_obj["serverName"] = json!(sni);
         }
@@ -1667,20 +2061,214 @@ fn build_stream_settings(
     Some(stream)
 }
 
+pub fn build_singbox_outbound_json(p: &ProfileItem) -> Option<Value> {
+    let sni = p
+        .sni
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&p.server);
+    let fp = p
+        .fingerprint
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("chrome");
+    let alpn: Vec<String> = p
+        .alpn
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+
+    match p.config_type {
+        ConfigType::Tuic => {
+            let (uuid, pwd) = match p.password.split_once(':') {
+                Some((u, pw)) => (u.to_string(), pw.to_string()),
+                None => (p.password.clone(), String::new()),
+            };
+            let cc = p
+                .mode
+                .as_deref()
+                .filter(|m| matches!(*m, "cubic" | "new_reno" | "bbr"))
+                .unwrap_or("bbr");
+            let udp_mode = p
+                .header_type
+                .as_deref()
+                .filter(|m| matches!(*m, "native" | "quic"))
+                .unwrap_or("native");
+            let alpn_eff = if alpn.is_empty() {
+                vec!["h3".to_string()]
+            } else {
+                alpn
+            };
+            let mut out = json!({
+                "type": "tuic",
+                "tag": "proxy",
+                "server": p.server,
+                "server_port": p.server_port,
+                "uuid": uuid,
+                "congestion_control": cc,
+                "udp_relay_mode": udp_mode,
+                "tls": {
+                    "enabled": true,
+                    "server_name": sni,
+                    "alpn": alpn_eff,
+                    "insecure": p.insecure,
+                }
+            });
+            if !pwd.is_empty() {
+                out["password"] = json!(pwd);
+            }
+            Some(out)
+        }
+        ConfigType::AnyTls => {
+            let mut tls = json!({
+                "enabled": true,
+                "server_name": sni,
+                "utls": { "enabled": true, "fingerprint": fp },
+                "insecure": p.insecure,
+            });
+            if !alpn.is_empty() {
+                tls["alpn"] = json!(alpn);
+            }
+            Some(json!({
+                "type": "anytls",
+                "tag": "proxy",
+                "server": p.server,
+                "server_port": p.server_port,
+                "password": p.password,
+                "tls": tls,
+            }))
+        }
+        ConfigType::ShadowTls => {
+            let ver: u32 = p
+                .mode
+                .as_deref()
+                .and_then(|v| v.parse().ok())
+                .filter(|v| *v == 2 || *v == 3)
+                .unwrap_or(3);
+            Some(json!({
+                "type": "shadowtls",
+                "tag": "proxy",
+                "server": p.server,
+                "server_port": p.server_port,
+                "version": ver,
+                "password": p.password,
+                "tls": {
+                    "enabled": true,
+                    "server_name": sni,
+                    "utls": { "enabled": true, "fingerprint": fp },
+                }
+            }))
+        }
+        ConfigType::Hysteria => {
+            let up: u32 = p
+                .bandwidth_up
+                .as_deref()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(20)
+                .clamp(1, 1000);
+            let down: u32 = p
+                .bandwidth_down
+                .as_deref()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(100)
+                .clamp(1, 1000);
+            let alpn_eff = if alpn.is_empty() {
+                vec!["h3".to_string()]
+            } else {
+                alpn
+            };
+            let mut out = json!({
+                "type": "hysteria",
+                "tag": "proxy",
+                "server": p.server,
+                "server_port": p.server_port,
+                "up_mbps": up,
+                "down_mbps": down,
+                "auth_str": p.password,
+                "tls": {
+                    "enabled": true,
+                    "server_name": sni,
+                    "alpn": alpn_eff,
+                    "insecure": p.insecure,
+                }
+            });
+            if let Some(obfs) = p.obfs.as_deref().filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none")) {
+                out["obfs"] = json!(obfs);
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
 pub fn build_probe_config_json(
     p: &ProfileItem,
     bind_interface: Option<&str>,
 ) -> Option<Zeroizing<String>> {
-    let proxy_out = build_outbound_json(p, bind_interface)?;
-    let cfg = json!({
-        "log": { "loglevel": "none" },
-        "outbounds": [proxy_out],
-        "dns": {
-            "servers": ["localhost", "1.1.1.1", "8.8.8.8"],
-            "queryStrategy": "UseIPv4"
-        }
-    });
+    if p.config_type.uses_singbox() {
+        let proxy_out = build_singbox_outbound_json(p)?;
+        let cfg = json!({
+            "_hotaru_engine": "sing-box",
+            "log": { "level": "error" },
+            "dns": {
+                "servers": [
+                    { "tag": "dns-local", "type": "https", "server": "1.1.1.1", "server_port": 443, "path": "/dns-query" }
+                ],
+                "final": "dns-local"
+            },
+            "outbounds": [proxy_out, { "type": "direct", "tag": "direct" }],
+            "route": {
+                "default_domain_resolver": "dns-local",
+                "final": "proxy"
+            }
+        });
+        return serde_json::to_string(&cfg).ok().map(Zeroizing::new);
+    }
+    let proxy_outs = build_outbounds_json(p, bind_interface)?;
+    let cfg = if p.is_byedpi_sos() {
+        // SOS ByeDPI is a local DPI-split SOCKS5 proxy; plaintext UDP/TCP:53 or ISP localhost DNS
+        // gets poisoned (e.g. 10.10.34.34 in Iran). Force encrypted DoH through `proxy` (ciadpi).
+        json!({
+            "log": { "loglevel": "none" },
+            "outbounds": proxy_outs,
+            "routing": {
+                "rules": [
+                    { "type": "field", "inboundTag": ["dns-module"], "outboundTag": "proxy" }
+                ]
+            },
+            "dns": {
+                "tag": "dns-module",
+                "servers": ["https://8.8.8.8/dns-query", "https://1.1.1.1/dns-query", "https://1.0.0.1/dns-query"],
+                "queryStrategy": "UseIPv4"
+            }
+        })
+    } else {
+        json!({
+            "log": { "loglevel": "none" },
+            "outbounds": proxy_outs,
+            "dns": {
+                "servers": ["localhost", "1.1.1.1", "8.8.8.8"],
+                "queryStrategy": "UseIPv4"
+            }
+        })
+    };
     serde_json::to_string(&cfg).ok().map(Zeroizing::new)
+}
+
+/// Hysteria2 URIs conventionally carry plain numeric Mbps values (`up=100&down=1000`),
+/// while Xray's `bandwidth` parser treats a unit-less number as bytes/second and rejects
+/// values below 65536. Normalize numeric-only values to Mbps and leave explicit units intact.
+fn normalize_hysteria_bandwidth(raw: &str) -> String {
+    let s = raw.trim();
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        format!("{s} mbps")
+    } else {
+        s.to_string()
+    }
 }
 
 fn push_unique(out: &mut Vec<String>, val: String) {
@@ -1755,7 +2343,14 @@ pub fn expand_direct_process_tokens(enabled: bool, apps: &[String]) -> Vec<Strin
         }
         #[cfg(windows)]
         {
-            let stem = if fname.len() > 4 && fname[fname.len() - 4..].eq_ignore_ascii_case(".exe") {
+            // Use an ASCII-only suffix check so slicing never lands inside a multi-byte
+            // UTF-8 character (release builds use panic=abort).
+            let has_exe_suffix = fname.len() >= 4
+                && fname
+                    .get(fname.len() - 4..)
+                    .map(|s| s.eq_ignore_ascii_case(".exe"))
+                    .unwrap_or(false);
+            let stem = if has_exe_suffix {
                 &fname[..fname.len() - 4]
             } else {
                 fname.as_str()
@@ -1843,6 +2438,76 @@ pub fn build_runtime_config_json_with_split(
     split_mode: SplitTunnelMode,
     split_processes: &[String],
 ) -> Option<Zeroizing<String>> {
+    if p.config_type.uses_singbox() {
+        let proxy_out = build_singbox_outbound_json(p)?;
+        let mut inbounds = vec![
+            json!({
+                "type": "socks",
+                "tag": "socks-in",
+                "listen": "127.0.0.1",
+                "listen_port": socks_port
+            }),
+            json!({
+                "type": "http",
+                "tag": "http-in",
+                "listen": "127.0.0.1",
+                "listen_port": http_port
+            }),
+        ];
+        if mode == TunnelMode::Tun {
+            inbounds.push(json!({
+                "type": "tun",
+                "tag": "tun-in",
+                "interface_name": "HotaruNet",
+                "address": ["172.19.0.1/30"],
+                "mtu": mtu.clamp(1280, 1500),
+                "auto_route": true,
+                "strict_route": true,
+                "stack": "system"
+            }));
+        }
+        let mut route_rules = vec![json!({ "ip_is_private": true, "outbound": "direct" })];
+        if !split_processes.is_empty() {
+            match split_mode {
+                SplitTunnelMode::AllExceptSelected => {
+                    route_rules.push(json!({ "process_name": split_processes, "outbound": "direct" }));
+                }
+                SplitTunnelMode::OnlySelected => {
+                    route_rules.push(json!({ "process_name": split_processes, "outbound": "proxy" }));
+                }
+                SplitTunnelMode::Off => {}
+            }
+        }
+        let final_out = if split_mode == SplitTunnelMode::OnlySelected && !split_processes.is_empty() {
+            "direct"
+        } else {
+            "proxy"
+        };
+        let cfg = json!({
+            "_hotaru_engine": "sing-box",
+            "log": { "level": "error" },
+            "dns": {
+                "servers": [
+                    { "tag": "dns-remote", "type": "https", "server": "1.1.1.1", "server_port": 443, "path": "/dns-query", "detour": "proxy" },
+                    { "tag": "dns-local", "type": "https", "server": "1.1.1.1", "server_port": 443, "path": "/dns-query" }
+                ],
+                "final": "dns-remote"
+            },
+            "inbounds": inbounds,
+            "outbounds": [
+                proxy_out,
+                { "type": "direct", "tag": "direct" }
+            ],
+            "route": {
+                "auto_detect_interface": true,
+                "default_domain_resolver": "dns-local",
+                "rules": route_rules,
+                "final": final_out
+            }
+        });
+        return serde_json::to_string(&cfg).ok().map(Zeroizing::new);
+    }
+
     // In TUN mode, Xray's `autoOutboundsInterface: "auto"` dynamically binds
     // sockets to the active default NIC; static pinning is unnecessary and hurts Wi-Fi<->LAN switching.
     let runtime_bind = if mode == TunnelMode::Tun {
@@ -1850,7 +2515,7 @@ pub fn build_runtime_config_json_with_split(
     } else {
         bind_interface
     };
-    let proxy_out = build_outbound_json(p, runtime_bind)?;
+    let mut runtime_outbounds = build_outbounds_json(p, runtime_bind)?;
     let mut direct_sockopt = json!({
         "domainStrategy": "UseIP",
         "happyEyeballs": { "tryDelayMs": 250, "interleave": 2 }
@@ -1911,7 +2576,34 @@ pub fn build_runtime_config_json_with_split(
     // 5-Rule Shield + optional user-selected Per-App Direct Bypass (`process` -> `direct`)
     // Block ALL inbound udp:443 (QUIC/HTTP3) so browsers/YouTube fall back cleanly to TCP HTTP/2
     // instead of stalling mid-page on TCP-based V2Ray servers (outbound Hysteria2 QUIC is unaffected).
-    let mut rule_list = vec![
+    let split_enabled = !split_processes.is_empty()
+        && matches!(
+            split_mode,
+            SplitTunnelMode::OnlySelected | SplitTunnelMode::AllExceptSelected
+        );
+    let mut rule_list = Vec::new();
+    if mode == TunnelMode::Tun && (p.is_aether_masque() || p.is_byedpi_sos()) {
+        // Bypass the active local transport helper process (Aether MASQUE / ByeDPI) BEFORE the
+        // `block udp:443` and TUN DNS rules so its own Cloudflare MASQUE QUIC/H2 packets
+        // exit directly via the physical NIC instead of looping back into HotaruTun.
+        let helper_procs: &[&str] = if cfg!(windows) {
+            if p.is_aether_masque() {
+                &["aether.exe"]
+            } else {
+                &["ciadpi.exe"]
+            }
+        } else if p.is_aether_masque() {
+            &["aether"]
+        } else {
+            &["ciadpi"]
+        };
+        rule_list.push(json!({
+            "type": "field",
+            "outboundTag": "direct",
+            "process": helper_procs
+        }));
+    }
+    rule_list.extend([
         json!({ "type": "field", "outboundTag": "block", "port": "853" }),
         json!({
             "type": "field",
@@ -1921,16 +2613,46 @@ pub fn build_runtime_config_json_with_split(
         }),
         json!({ "type": "field", "outboundTag": "block", "ip": ["2000::/3"] }),
         json!({ "type": "field", "inboundTag": ["dns-module"], "outboundTag": "proxy" }),
-    ];
+    ]);
 
     if mode == TunnelMode::Tun {
-        rule_list.push(json!({
-            "type": "field",
-            "inboundTag": ["tun"],
-            "port": "53",
-            "network": "tcp,udp",
-            "outboundTag": "dns-out"
-        }));
+        if split_enabled && split_mode == SplitTunnelMode::AllExceptSelected {
+            // Excluded apps must resolve DNS on their direct path too; match their port-53
+            // queries before the generic TUN DNS hijack rule below.
+            rule_list.push(json!({
+                "type": "field",
+                "outboundTag": "direct",
+                "network": "tcp,udp",
+                "port": "53",
+                "process": split_processes
+            }));
+            rule_list.push(json!({
+                "type": "field",
+                "inboundTag": ["tun"],
+                "port": "53",
+                "network": "tcp,udp",
+                "outboundTag": "dns-out"
+            }));
+        } else if split_enabled && split_mode == SplitTunnelMode::OnlySelected {
+            // Only selected apps use the tunnel DNS module; every other app falls through
+            // to the direct default rule in the OnlySelected split branch.
+            rule_list.push(json!({
+                "type": "field",
+                "inboundTag": ["tun"],
+                "port": "53",
+                "network": "tcp,udp",
+                "process": split_processes,
+                "outboundTag": "dns-out"
+            }));
+        } else {
+            rule_list.push(json!({
+                "type": "field",
+                "inboundTag": ["tun"],
+                "port": "53",
+                "network": "tcp,udp",
+                "outboundTag": "dns-out"
+            }));
+        }
     }
     rule_list.push(json!({ "type": "field", "outboundTag": "direct", "ip": ["geoip:private"] }));
     rule_list
@@ -1957,14 +2679,39 @@ pub fn build_runtime_config_json_with_split(
         }
     }
 
-    let mut dns_servers = vec![
-        json!({ "address": "https://1.1.1.1/dns-query" }),
-        json!({ "address": "tcp://1.1.1.1" }),
-        json!({ "address": "tcp://8.8.8.8" }),
-    ];
+    let mut dns_servers = if p.is_byedpi_sos() {
+        // SOS ByeDPI opens direct TCP sockets with TLS ClientHello split; never fall back to
+        // plaintext TCP:53 which is DNS-poisoned on Iranian ISPs.
+        vec![
+            json!({ "address": "https://1.1.1.1/dns-query" }),
+            json!({ "address": "https://1.0.0.1/dns-query" }),
+            json!({ "address": "https://8.8.8.8/dns-query" }),
+        ]
+    } else {
+        vec![
+            json!({ "address": "https://1.1.1.1/dns-query" }),
+            json!({ "address": "tcp://1.1.1.1" }),
+            json!({ "address": "tcp://8.8.8.8" }),
+        ]
+    };
     if mode == TunnelMode::Tun {
         dns_servers.insert(0, json!("fakedns"));
     }
+
+    runtime_outbounds.push(json!({
+        "tag": "direct",
+        "protocol": "freedom",
+        "streamSettings": { "sockopt": direct_sockopt }
+    }));
+    runtime_outbounds.push(json!({
+        "tag": "block",
+        "protocol": "blackhole",
+        "settings": { "response": { "type": "http" } }
+    }));
+    runtime_outbounds.push(json!({
+        "tag": "dns-out",
+        "protocol": "dns"
+    }));
 
     let mut cfg = json!({
         "stats": {},
@@ -1979,23 +2726,7 @@ pub fn build_runtime_config_json_with_split(
             }
         },
         "inbounds": inbounds,
-        "outbounds": [
-            proxy_out,
-            {
-                "tag": "direct",
-                "protocol": "freedom",
-                "streamSettings": { "sockopt": direct_sockopt }
-            },
-            {
-                "tag": "block",
-                "protocol": "blackhole",
-                "settings": { "response": { "type": "http" } }
-            },
-            {
-                "tag": "dns-out",
-                "protocol": "dns"
-            }
-        ],
+        "outbounds": runtime_outbounds,
         "routing": {
             "domainStrategy": "IPIfNonMatch",
             "rules": rule_list
@@ -2031,11 +2762,18 @@ mod tests {
     }
 
     #[test]
-    fn rejects_self_host_and_insecure_reality() {
-        let bad = "vless://11111111-1111-1111-1111-111111111111@31.56.7.237:443?security=reality&sni=a.com&type=tcp#Self";
+    fn rejects_self_host_and_allows_insecure_tls() {
+        let bad = "vless://11111111-1111-1111-1111-111111111111@198.51.100.237:443?security=reality&sni=a.com&type=tcp#Self";
         assert!(!is_clean_harvest_uri(bad));
-        let bad_insec = "vless://11111111-1111-1111-1111-111111111111@203.0.113.10:443?security=reality&allowInsecure=1&sni=a.com&type=tcp#Bad";
-        assert!(!is_clean_harvest_uri(bad_insec));
+        let insec_tls = "vless://11111111-1111-1111-1111-111111111111@203.0.113.10:443?security=tls&allowInsecure=1&sni=a.com&type=tcp#InsecTls";
+        assert!(is_clean_harvest_uri(insec_tls));
+        let parsed = parse_uri(insec_tls).expect("parse insecure tls");
+        assert!(parsed.insecure);
+        let out = build_outbound_json(&parsed, None).expect("build insecure tls");
+        // Xray 26 rejects any serialized `allowInsecure` key; it must be omitted so valid certs work.
+        assert!(out["streamSettings"]["tlsSettings"].get("allowInsecure").is_none());
+        let insec_reality = "vless://11111111-1111-1111-1111-111111111111@203.0.113.10:443?security=reality&allowInsecure=1&sni=a.com&type=tcp#InsecReality";
+        assert!(is_clean_harvest_uri(insec_reality));
     }
 
     #[test]
@@ -2148,20 +2886,81 @@ mod tests {
     }
 
     #[test]
+    fn normalizes_numeric_hysteria2_bandwidth_to_mbps() {
+        let hy = "hy2://pass@198.51.100.20:443?sni=example.com&up=100&down=1000#Hy2Mbps";
+        let item = parse_uri(hy).expect("parse hy2 numeric bandwidth");
+        let out = build_outbound_json(&item, None).expect("build hy2 numeric bandwidth");
+        let qp = &out["streamSettings"]["finalmask"]["quicParams"];
+        assert_eq!(qp["brutalUp"], "100 mbps");
+        assert_eq!(qp["brutalDown"], "1000 mbps");
+        assert_eq!(normalize_hysteria_bandwidth("50 mbps"), "50 mbps");
+    }
+
+    #[test]
     fn rejects_masque_wireguard_conf_and_outline() {
+        // Universal Multi-Protocol accepts WG/AWG/MASQUE/TUIC/AnyTLS/ShadowTLS/Hysteria1,
+        // while still rejecting raw `.conf` blocks and Outline/ssconf links.
         let wg = "wireguard://+D35W8tjdUzLicHdF/QBLZIsPP+gvttwm6fu9TT3SFo=@162.159.195.8:8854?publickey=bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=&address=172.16.0.2/32&mtu=1280#WG-Slash";
-        assert!(!is_clean_harvest_uri(wg));
-        assert!(parse_uri(wg).is_none());
+        assert!(is_clean_harvest_uri(wg));
+        let wg_item = parse_uri(wg).expect("parse wireguard");
+        assert_eq!(wg_item.config_type, ConfigType::Wireguard);
+        assert!(build_outbound_json(&wg_item, None).is_some());
 
         let conf = "[Interface]\nPrivateKey = aB1+cD2/eF3=\nAddress = 10.66.66.2/32\nMTU = 1320\n[Peer]\nPublicKey = xY9+zW8/qR7=\nEndpoint = 198.51.100.44:51820\n";
         assert!(parse_uri(conf).is_none());
 
         let mq = "masque://MIGHAgEA/test+priv=@162.159.198.2:1701?sni=consumer-masque.cloudflareclient.com&pbk=MFkwEwYHKoZIzj0CAQ+test/key=&address=172.16.0.2/32&alpn=h3#CF-MASQUE";
-        assert!(!is_clean_harvest_uri(mq));
-        assert!(parse_uri(mq).is_none());
+        assert!(is_clean_harvest_uri(mq));
+        let mq_item = parse_uri(mq).expect("parse masque");
+        assert_eq!(mq_item.config_type, ConfigType::Masque);
+        assert!(build_outbound_json(&mq_item, None).is_some());
 
         let outline = "ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpzZWNyZXQ@198.51.100.88:9443/?outline=1&prefix=%16%03%01#OutlineDE";
         assert!(parse_uri(outline).is_none());
+        assert!(!is_clean_harvest_uri("ssconf://example.com/key.json#Outline"));
+
+        // sing-box multi-protocol URIs parse and emit `_hotaru_engine: sing-box` configs
+        // with native sing-box 1.12 DNS + `default_domain_resolver` so domain servers resolve.
+        let tuic = parse_uri("tuic://11111111-1111-1111-1111-111111111111:pw@tuic.example.com:443?sni=cdn.cloudflare.com#TUIC").expect("tuic");
+        assert!(tuic.config_type.uses_singbox());
+        let tuic_cfg = build_probe_config_json(&tuic, None).expect("tuic probe json");
+        assert!(tuic_cfg.contains("\"_hotaru_engine\":\"sing-box\""));
+        assert!(tuic_cfg.contains("\"type\":\"tuic\""));
+        assert!(tuic_cfg.contains("\"default_domain_resolver\":\"dns-local\""));
+        assert!(tuic_cfg.contains("\"type\":\"https\""));
+        assert!(tuic_cfg.contains("\"/dns-query\""));
+        let tuic_rt = build_runtime_config_json_with_split(
+            &tuic,
+            TunnelMode::Tun,
+            10808,
+            10809,
+            1380,
+            None,
+            SplitTunnelMode::Off,
+            &[],
+        )
+        .expect("tuic runtime json");
+        assert!(tuic_rt.contains("\"default_domain_resolver\":\"dns-local\""));
+        assert!(tuic_rt.contains("\"type\":\"https\""));
+        assert!(tuic_rt.contains("\"/dns-query\""));
+
+        let anytls = parse_uri("anytls://secret@198.51.102.10:443?sni=www.microsoft.com#AnyTLS").expect("anytls");
+        assert!(anytls.config_type.uses_singbox());
+        let anytls_cfg = build_probe_config_json(&anytls, None).expect("anytls probe json");
+        assert!(anytls_cfg.contains("\"type\":\"anytls\""));
+        assert!(anytls_cfg.contains("\"default_domain_resolver\":\"dns-local\""));
+
+        let stls = parse_uri("shadowtls://secret@198.51.103.10:443?version=3&sni=www.apple.com#STLS").expect("shadowtls");
+        assert!(stls.config_type.uses_singbox());
+        let stls_cfg = build_probe_config_json(&stls, None).expect("shadowtls probe json");
+        assert!(stls_cfg.contains("\"type\":\"shadowtls\""));
+        assert!(stls_cfg.contains("\"default_domain_resolver\":\"dns-local\""));
+
+        let hy1 = parse_uri("hysteria://198.51.104.10:443?auth=secret&peer=bing.com#HY1").expect("hysteria1");
+        assert!(hy1.config_type.uses_singbox());
+        let hy1_cfg = build_probe_config_json(&hy1, None).expect("hy1 probe json");
+        assert!(hy1_cfg.contains("\"type\":\"hysteria\""));
+        assert!(hy1_cfg.contains("\"default_domain_resolver\":\"dns-local\""));
 
         // Classic Shadowsocks remains accepted and buildable.
         let ss = "ss://YWVzLTI1Ni1nY206cGFzcw==@203.0.113.22:8388#SS-OK";
@@ -2237,8 +3036,17 @@ mod tests {
         .expect("all except");
         let except_json: Value = serde_json::from_str(&except_raw).expect("json");
         let except_rules = except_json["routing"]["rules"].as_array().unwrap();
-        let proc_rule = except_rules.iter().find(|r| r.get("process").is_some()).unwrap();
+        let proc_rule = except_rules
+            .iter()
+            .find(|r| r.get("process").is_some() && r.get("port").is_none())
+            .unwrap();
         assert_eq!(proc_rule["outboundTag"], "direct");
+        // Excluded apps' port-53 queries also bypass the tunnel DNS hijack.
+        let proc_dns_rule = except_rules
+            .iter()
+            .find(|r| r.get("process").is_some() && r["port"] == "53")
+            .unwrap();
+        assert_eq!(proc_dns_rule["outboundTag"], "direct");
         assert_eq!(except_rules.last().unwrap()["outboundTag"], "proxy");
 
         // 3. OnlySelected -> selected processes go proxy, catch-all goes direct
@@ -2255,8 +3063,69 @@ mod tests {
         .expect("only selected");
         let only_json: Value = serde_json::from_str(&only_raw).expect("json");
         let only_rules = only_json["routing"]["rules"].as_array().unwrap();
-        let proc_rule_only = only_rules.iter().find(|r| r.get("process").is_some()).unwrap();
+        let proc_rule_only = only_rules
+            .iter()
+            .find(|r| {
+                r.get("process").is_some()
+                    && r.get("outboundTag").and_then(|v| v.as_str()) == Some("proxy")
+            })
+            .unwrap();
         assert_eq!(proc_rule_only["outboundTag"], "proxy");
+        // Only selected apps' port-53 queries are hijacked into the tunnel DNS module.
+        let proc_dns_only = only_rules
+            .iter()
+            .find(|r| r.get("process").is_some() && r["port"] == "53")
+            .unwrap();
+        assert_eq!(proc_dns_only["outboundTag"], "dns-out");
+        let tun_dns_hijack = only_rules
+            .iter()
+            .find(|r| r["inboundTag"] == json!(["tun"]) && r["port"] == "53")
+            .unwrap();
+        assert!(tun_dns_hijack.get("process").is_some());
         assert_eq!(only_rules.last().unwrap()["outboundTag"], "direct");
+    }
+
+    #[test]
+    fn tun_mode_bypasses_aether_and_byedpi_before_udp443_block() {
+        let aether = create_aether_masque_profile(10891);
+        let raw = build_runtime_config_json(
+            &aether,
+            TunnelMode::Tun,
+            10808,
+            10809,
+            1400,
+            Some("Ethernet"),
+        )
+        .expect("aether tun runtime json");
+        let parsed: Value = serde_json::from_str(&raw).expect("valid json");
+        let out0 = &parsed["outbounds"][0];
+        assert_eq!(out0["protocol"], "socks");
+        assert_eq!(out0["settings"]["address"], "127.0.0.1");
+        assert_eq!(out0["settings"]["port"], 10891);
+        assert!(out0["settings"].get("servers").is_none());
+        assert!(out0.get("streamSettings").is_none());
+
+        let rules = parsed["routing"]["rules"].as_array().unwrap();
+        let helper_idx = rules
+            .iter()
+            .position(|r| {
+                r["outboundTag"] == "direct"
+                    && r["process"]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .any(|v| v.as_str().map(|s| s.starts_with("aether")).unwrap_or(false))
+                        })
+                        .unwrap_or(false)
+            })
+            .expect("missing direct bypass rule for aether helper");
+        let udp443_idx = rules
+            .iter()
+            .position(|r| r["outboundTag"] == "block" && r["network"] == "udp" && r["port"] == "443")
+            .expect("missing udp 443 block rule");
+        assert!(
+            helper_idx < udp443_idx,
+            "aether helper bypass must precede udp:443 block rule"
+        );
     }
 }

@@ -1,6 +1,11 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"net/http"
@@ -140,20 +145,84 @@ func TestLoadFlatOutboundConfigsAllProtocols(t *testing.T) {
 			json: `{"outbounds":[{"tag":"proxy","protocol":"shadowsocks","settings":{"address":"example.com","port":8388,"password":"secret","method":"aes-256-gcm","level":8}}]}`,
 		},
 		{
+			name: "socks-flat-aether-loopback",
+			json: `{"outbounds":[{"tag":"proxy","protocol":"socks","settings":{"address":"127.0.0.1","port":10891}}]}`,
+		},
+		{
+			name: "socks-legacy-servers-rejected",
+			json: `{"outbounds":[{"tag":"proxy","protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":10891}]}}]}`,
+		},
+		{
 			name: "vless-legacy-vnext-rejected",
 			json: `{"outbounds":[{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"example.com","port":443,"users":[{"id":"11111111-1111-1111-1111-111111111111","encryption":"none"}]}]}}]}`,
 		},
 	}
 	for _, tc := range cases {
 		_, err := coreserial.LoadJSONConfig(strings.NewReader(tc.json))
-		if tc.name == "vless-legacy-vnext-rejected" {
+		if tc.name == "vless-legacy-vnext-rejected" || tc.name == "socks-legacy-servers-rejected" {
 			if err == nil {
-				t.Fatalf("%s: expected error for removed settings.vnext", tc.name)
+				t.Fatalf("%s: expected error for removed legacy schema", tc.name)
 			}
 			continue
 		}
 		if err != nil {
 			t.Fatalf("%s: failed to parse flat config: %v", tc.name, err)
 		}
+	}
+}
+
+func TestSingboxDetectionSanitizationAndReloadSafety(t *testing.T) {
+	sbCfg := `{"_hotaru_engine":"sing-box","inbounds":[{"type":"http","tag":"http-in","listen":"127.0.0.1","listen_port":10809}],"outbounds":[{"type":"tuic","tag":"proxy","server":"198.51.100.1","server_port":443,"uuid":"11111111-1111-1111-1111-111111111111"}]}`
+	if !isSingboxConfig(sbCfg) {
+		t.Fatal("expected isSingboxConfig=true")
+	}
+	if isSingboxConfig(minimalFreedomConfig(38090)) {
+		t.Fatal("expected isSingboxConfig=false for xray config")
+	}
+	cleaned, proxyAddr, err := sanitizeSingboxConfig(sbCfg)
+	if err != nil {
+		t.Fatalf("sanitizeSingboxConfig failed: %v", err)
+	}
+	if strings.Contains(string(cleaned), "_hotaru_engine") {
+		t.Fatal("sanitized sing-box config must strip _hotaru_engine")
+	}
+	if proxyAddr != "http://127.0.0.1:10809" {
+		t.Fatalf("unexpected proxyAddr: %s", proxyAddr)
+	}
+
+	// Ensure ReloadCore with sing-box when binary is absent preserves running Xray instance.
+	t.Setenv("HOTARU_SINGBOX_BIN", "")
+	mgr := &HotaruManager{}
+	if err := mgr.StartCore(minimalFreedomConfig(38091)); err != nil {
+		t.Fatalf("StartCore failed: %v", err)
+	}
+	defer mgr.StopCore()
+	if findSingboxBinary("") == "" {
+		if err := mgr.ReloadCore(sbCfg); err == nil {
+			t.Fatal("expected error when sing-box binary is absent")
+		}
+		_, _, running := mgr.QueryTraffic()
+		if !running {
+			t.Fatal("ReloadCore must preserve running Xray instance when sing-box binary is absent")
+		}
+	}
+}
+
+func TestLoadWireguardAndMasqueOutbounds(t *testing.T) {
+	wgJSON := `{"outbounds":[{"tag":"proxy","protocol":"wireguard","settings":{"secretKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","address":["172.16.0.2/32"],"peers":[{"publicKey":"bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=","endpoint":"162.159.192.1:2408"}],"mtu":1280}}]}`
+	if _, err := coreserial.LoadJSONConfig(strings.NewReader(wgJSON)); err != nil {
+		t.Fatalf("wireguard outbound failed to load in xray-core: %v", err)
+	}
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("ecdsa keygen: %v", err)
+	}
+	privDer, _ := x509.MarshalPKCS8PrivateKey(ecKey)
+	pubDer, _ := x509.MarshalPKIXPublicKey(&ecKey.PublicKey)
+	privB64 := base64.StdEncoding.EncodeToString(privDer)
+	pubB64 := base64.StdEncoding.EncodeToString(pubDer)
+	masqueJSON := fmt.Sprintf(`{"outbounds":[{"tag":"proxy","protocol":"masque","settings":{"address":"162.159.198.2","port":1701,"remoteDNS":["1.1.1.1"]},"streamSettings":{"network":"masque","security":"tls","tlsSettings":{"serverName":"consumer-masque.cloudflareclient.com","alpn":["h3"]},"masqueSettings":{"warp":{"privateKey":"%s","publicKey":"%s","address":["172.16.0.2/32"]}}}}]}`, privB64, pubB64)
+	if _, err := coreserial.LoadJSONConfig(strings.NewReader(masqueJSON)); err != nil {
+		t.Fatalf("masque outbound failed to load in xray-core: %v", err)
 	}
 }

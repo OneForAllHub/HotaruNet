@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub const FAST_BYTES_PER_SECOND: i64 = 64_000;
 pub const MIN_PAYLOAD_BYTES: i32 = 16_384;
-pub const SUSTAINED_PAYLOAD_BYTES: i32 = 65_536;
+pub const SUSTAINED_PAYLOAD_BYTES: i32 = 131_072;
 pub const MEASUREMENT_TTL_MS: i64 = 5 * 60_000;
 pub const THROUGHPUT_INTERVAL_MS: u64 = 30_000;
 pub const SWITCH_COOLDOWN_MS: i64 = 30_000;
@@ -163,11 +163,11 @@ mod tests {
     }
 
     #[test]
-    fn sustained_stream_requires_64kib_at_64kbps() {
-        assert!(!is_sustained_stream_healthy(true, 32_768, 400));
-        assert!(is_sustained_stream_healthy(true, 65_536, 900));
-        assert!(!is_sustained_stream_healthy(true, 65_536, 2_000));
-        assert!(!is_sustained_stream_healthy(false, 65_536, 400));
+    fn sustained_stream_requires_128kib_at_64kbps() {
+        assert!(!is_sustained_stream_healthy(true, 65_536, 400));
+        assert!(is_sustained_stream_healthy(true, 131_072, 1_500));
+        assert!(!is_sustained_stream_healthy(true, 131_072, 3_000));
+        assert!(!is_sustained_stream_healthy(false, 131_072, 400));
     }
 
     #[test]

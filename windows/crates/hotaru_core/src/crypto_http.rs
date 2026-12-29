@@ -22,7 +22,7 @@ pub fn build_anti_sniff_direct_client_bound(
         .no_proxy()
         .timeout(Duration::from_millis(timeout_ms))
         .connect_timeout(Duration::from_millis(timeout_ms.min(4000)))
-        .user_agent("HotaruNet-Desktop/2.3.49");
+        .user_agent(concat!("HotaruNet-Desktop/", env!("CARGO_PKG_VERSION")));
     if let Some(ip) = local_ip {
         b = b.local_address(ip);
     }
@@ -41,7 +41,11 @@ pub fn build_socks_client(socks_port: u16, timeout_ms: u64) -> Result<Client, St
         .proxy(proxy)
         .timeout(Duration::from_millis(timeout_ms))
         .connect_timeout(Duration::from_millis(timeout_ms.min(4000)))
-        .user_agent("HotaruNet-Windows/2.3.48")
+        .user_agent(if cfg!(windows) {
+            concat!("HotaruNet-Windows/", env!("CARGO_PKG_VERSION"))
+        } else {
+            concat!("HotaruNet-Linux/", env!("CARGO_PKG_VERSION"))
+        })
         .build()
         .map_err(|e| format!("socks http client build failed: {e}"))
 }
@@ -204,12 +208,12 @@ pub async fn fetch_primary_feed(client: &Client) -> Option<FeedReply> {
         candidates.push((mirror.to_string(), timeout, stagger));
     }
     candidates.push((
-        "https://ghproxy.net/https://raw.githubusercontent.com/TheHunterX/pkg-cache-assets/main/a/d1114ef87b4558dd.dat".to_string(),
+        "https://ghproxy.net/https://raw.githubusercontent.com/OneForAllHub/HotaruNet-Feed-Example/main/a/feed.dat".to_string(),
         3500,
         900,
     ));
     candidates.push((
-        "https://rawcdn.githack.com/TheHunterX/pkg-cache-assets/main/a/d1114ef87b4558dd.dat".to_string(),
+        "https://rawcdn.githack.com/OneForAllHub/HotaruNet-Feed-Example/main/a/feed.dat".to_string(),
         3500,
         900,
     ));
@@ -335,7 +339,7 @@ mod tests {
         let reply = fetch_primary_feed(&client).await.expect("feed reply");
         assert!(!reply.uris.is_empty());
         assert!(reply.uris.len() >= 20, "feed unexpectedly small: {}", reply.uris.len());
-        assert!(reply.uris.iter().all(|u| !u.contains("31.56.7.237")));
+        assert!(reply.uris.iter().all(|u| !u.contains("198.51.100.237")));
         println!("source={} nodes={}", reply.source, reply.uris.len());
     }
 }

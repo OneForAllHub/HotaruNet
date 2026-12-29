@@ -15,8 +15,22 @@ pub enum NetworkKind {
 impl NetworkKind {
     pub fn mtu(self) -> u16 {
         match self {
-            Self::Wifi | Self::Ethernet => 1380,
+            Self::Wifi | Self::Ethernet => 1400,
             Self::Other => 1360,
+        }
+    }
+
+    /// Derive optimal tunnel MTU from the physical adapter's real link MTU (e.g., 1500 -> 1400,
+    /// PPPoE 1492 -> 1392, constrained 1420 -> 1320), matching Android's adaptive MTU policy.
+    pub fn adaptive_mtu(self, link_mtu: u32) -> u16 {
+        if (1280..=9000).contains(&link_mtu) {
+            let overhead: u32 = match self {
+                Self::Wifi | Self::Ethernet => 100,
+                Self::Other => 140,
+            };
+            link_mtu.saturating_sub(overhead).clamp(1280, 1400) as u16
+        } else {
+            self.mtu()
         }
     }
 
@@ -91,6 +105,11 @@ pub fn hash_network_identity(adapter_guid: &str, kind: NetworkKind) -> String {
 fn is_virtual_or_vpn_adapter(friendly: &str, desc: &str) -> bool {
     let f = friendly.to_ascii_lowercase();
     let d = desc.to_ascii_lowercase();
+    for prefix in ["wg", "tailscale", "ppp", "docker", "br-", "veth", "cni", "flannel"] {
+        if f.starts_with(prefix) || d.starts_with(prefix) {
+            return true;
+        }
+    }
     for needle in [
         "wintun",
         "hotaru",
@@ -131,7 +150,8 @@ pub fn detect_physical_network() -> PhysicalNetworkInfo {
     unsafe {
         let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_INCLUDE_GATEWAYS;
         let mut buf_len: u32 = 32 * 1024;
-        let mut buf = vec![0u8; buf_len as usize];
+        // Back the buffer with u64 words to guarantee 8-byte alignment for IP_ADAPTER_ADDRESSES_LH.
+        let mut buf = vec![0u64; (buf_len as usize).div_ceil(8)];
         let mut ret = GetAdaptersAddresses(
             AF_INET as u32,
             flags,
@@ -140,7 +160,7 @@ pub fn detect_physical_network() -> PhysicalNetworkInfo {
             &mut buf_len,
         );
         if ret == ERROR_BUFFER_OVERFLOW {
-            buf.resize(buf_len as usize, 0);
+            buf.resize((buf_len as usize).div_ceil(8), 0);
             ret = GetAdaptersAddresses(
                 AF_INET as u32,
                 flags,
@@ -210,7 +230,7 @@ pub fn detect_physical_network() -> PhysicalNetworkInfo {
                             NetworkKind::Wifi => 25,
                             NetworkKind::Other => 5,
                         };
-                    let mtu = kind.mtu();
+                    let mtu = kind.adaptive_mtu(adapter.Mtu);
                     let info = PhysicalNetworkInfo {
                         kind,
                         mtu,
@@ -257,34 +277,69 @@ unsafe fn pwstr_to_string(ptr: *const u16) -> String {
 pub fn detect_physical_network() -> PhysicalNetworkInfo {
     #[cfg(target_os = "linux")]
     {
+        let local_ipv4 = (|| -> Option<std::net::Ipv4Addr> {
+            let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+            // UDP connect performs a local route lookup only; it sends no packets.
+            sock.connect("1.1.1.1:80").ok()?;
+            match sock.local_addr().ok()?.ip() {
+                std::net::IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_unspecified() => Some(v4),
+                _ => None,
+            }
+        })();
         if let Ok(route_txt) = std::fs::read_to_string("/proc/net/route") {
+            let mut best: Option<(u32, PhysicalNetworkInfo)> = None;
             for line in route_txt.lines().skip(1) {
                 let cols: Vec<&str> = line.split_whitespace().collect();
-                if cols.len() >= 4 && cols[1] == "00000000" {
-                    let iface = cols[0];
-                    if is_virtual_or_vpn_adapter(iface, iface) {
-                        continue;
-                    }
-                    let gw = u32::from_str_radix(cols[2], 16)
-                        .ok()
-                        .map(|raw| std::net::Ipv4Addr::from(raw.to_be()));
-                    let is_wifi = std::path::Path::new(&format!("/sys/class/net/{iface}/wireless")).exists()
-                        || iface.starts_with("wl");
-                    let kind = if is_wifi { NetworkKind::Wifi } else { NetworkKind::Ethernet };
-                    let mtu = kind.mtu();
-                    return PhysicalNetworkInfo {
-                        kind,
-                        mtu,
-                        if_index: 0,
-                        local_ipv4: None,
-                        friendly_name: iface.to_string(),
-                        adapter_guid: iface.to_string(),
-                        network_key: hash_network_identity_with_gw(iface, kind, gw),
-                        summary_en: format!("{} • MTU {}", kind.label_en(), mtu),
-                        summary_fa: format!("{} • MTU {}", kind.label_fa(), mtu),
-                        has_internet: true,
-                    };
+                if cols.len() < 8 || cols[1] != "00000000" || cols[7] != "00000000" {
+                    continue;
                 }
+                let iface = cols[0];
+                if is_virtual_or_vpn_adapter(iface, iface) {
+                    continue;
+                }
+                let flags = u32::from_str_radix(cols[3], 16).unwrap_or(0);
+                if flags & 0x1 == 0 {
+                    continue;
+                }
+                let metric = cols[6].parse::<u32>().unwrap_or(u32::MAX);
+                let gw = u32::from_str_radix(cols[2], 16)
+                    .ok()
+                    .map(|raw| std::net::Ipv4Addr::from(raw.to_be()))
+                    .filter(|ip| !ip.is_unspecified());
+                let is_wifi = std::path::Path::new(&format!("/sys/class/net/{iface}/wireless")).exists()
+                    || iface.starts_with("wl");
+                let kind = if is_wifi { NetworkKind::Wifi } else { NetworkKind::Ethernet };
+                let link_mtu = std::fs::read_to_string(format!("/sys/class/net/{iface}/mtu"))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                    .unwrap_or(0);
+                let mtu = kind.adaptive_mtu(link_mtu);
+                let if_index = std::fs::read_to_string(format!("/sys/class/net/{iface}/ifindex"))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                    .unwrap_or(0);
+                let info = PhysicalNetworkInfo {
+                    kind,
+                    mtu,
+                    if_index,
+                    local_ipv4,
+                    friendly_name: iface.to_string(),
+                    adapter_guid: iface.to_string(),
+                    network_key: hash_network_identity_with_gw(iface, kind, gw),
+                    summary_en: format!("{} • MTU {}", kind.label_en(), mtu),
+                    summary_fa: format!("{} • MTU {}", kind.label_fa(), mtu),
+                    has_internet: gw.is_some() || local_ipv4.is_some(),
+                };
+                if best
+                    .as_ref()
+                    .map(|(best_metric, _)| metric < *best_metric)
+                    .unwrap_or(true)
+                {
+                    best = Some((metric, info));
+                }
+            }
+            if let Some((_, info)) = best {
+                return info;
             }
             return PhysicalNetworkInfo {
                 has_internet: false,
@@ -293,4 +348,18 @@ pub fn detect_physical_network() -> PhysicalNetworkInfo {
         }
     }
     PhysicalNetworkInfo::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adaptive_mtu_derives_safe_tunnel_mtu_from_physical_link() {
+        assert_eq!(NetworkKind::Wifi.adaptive_mtu(1500), 1400);
+        assert_eq!(NetworkKind::Ethernet.adaptive_mtu(1492), 1392);
+        assert_eq!(NetworkKind::Wifi.adaptive_mtu(1420), 1320);
+        assert_eq!(NetworkKind::Wifi.adaptive_mtu(0), 1400);
+        assert_eq!(NetworkKind::Other.adaptive_mtu(1500), 1360);
+    }
 }

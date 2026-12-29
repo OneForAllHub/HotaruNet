@@ -57,14 +57,15 @@ fn run_smoke(dll_path: &Path, win_root: &Path) {
     let (_, _, still_running) = lib.query_traffic();
     assert!(still_running, "failed reload must preserve running core");
 
-    // Verify removed protocols remain rejected per V2Ray-only policy.
+    // Verify excluded Outline/ssconf remain rejected, while Universal Multi-Protocol accepts WG/AWG/Hy2/VLESS/Trojan/SS.
     assert!(
-        parse_uri("wireguard://secret@162.159.192.1:2408?address=172.16.0.2/32&publickey=bmXOC%2BF1FxEMF9dyiK2H5%2F1SUtzH0JuVo51h2wPfgyo%3D&mtu=1280#Warp").is_none(),
-        "wireguard URI must be rejected"
+        parse_uri("ssconf://example.com/key.json#Outline").is_none(),
+        "ssconf URI must be rejected"
     );
 
     // Verify real Xray 26 JSON acceptance via StartCore (start+stop cleanly, no network needed).
     for uri in [
+        "wireguard://AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%3D@162.159.192.1:2408?address=172.16.0.2/32&publickey=bmXOC%2BF1FxEMF9dyiK2H5%2F1SUtzH0JuVo51h2wPfgyo%3D&mtu=1280#Warp",
         "hy2://user:pass@203.0.113.20:8443?sni=example.com&obfs=salamander&obfs-password=ssec&mport=20000-20050#Hy2",
         "trojan://user:pw@203.0.113.21:443?sni=example.com&flow=xtls-rprx-vision#Trojan",
         "vless://11111111-1111-1111-1111-111111111111@203.0.113.22:443?security=reality&sni=www.google.com&fp=chrome&pbk=bmXOC-F1FxEMF9dyiK2H5_1SUtzH0JuVo51h2wPfgyo&sid=01&type=xhttp&path=%2Fapi#Xhttp",

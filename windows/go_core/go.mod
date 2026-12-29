@@ -2,7 +2,7 @@ module github.com/OneForAllHub/hotaru-windows-core
 
 go 1.27
 
-require github.com/xtls/xray-core v1.260327.0
+require github.com/xtls/xray-core v1.260327.1-0.20261109052709-676eaf66f8f0
 
 replace github.com/xtls/xray-core => github.com/patterniha/xray-core v0.0.0-20261222204406-9af0f0cd3a00
 

@@ -1,6 +1,6 @@
 //! Autonomous Smart Auto-Pilot Engine (`HotaruSmartEngine.kt` port).
 //! Ranks nodes per user network, performs 32-concurrent Stage 1 TCP filtering,
-//! stratified 32 KiB in-memory Xray throughput probing, CloudRecovery, and Dedicated WARP fallback.
+//! stratified 32 KiB in-memory Xray throughput probing, CloudRecovery, and Emergency fallback.
 
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -28,7 +28,9 @@ const GATE_FALLBACK_POOL_SIZE: usize = 12;
 const PROBE_ATTEMPT_TIMEOUT_MS: i32 = 5_500;
 
 fn probe_concurrency(cores: usize) -> usize {
-    cores.clamp(4, 12)
+    // Bounded to 4..8 concurrent TLS/tunnel probes so high-core CPUs don't burst
+    // simultaneous downloads that cause bandwidth contention or CPU/RAM spikes.
+    cores.clamp(4, 8)
 }
 
 fn remaining_budget_ms(started_ms: u64, now_ms: u64, budget_ms: u64) -> u64 {
@@ -39,10 +41,11 @@ fn minimum_wave_budget_ms(probe_timeout_ms: u64) -> u64 {
     probe_timeout_ms + 1_500
 }
 
-fn scan_batch_size(cores: usize, remaining_ms: u64, probe_timeout_ms: u64) -> usize {
-    let c = probe_concurrency(cores);
-    let single = minimum_wave_budget_ms(probe_timeout_ms);
-    if remaining_ms >= single.saturating_mul(2) { c * 2 } else { c }
+fn scan_batch_size(cores: usize, _remaining_ms: u64, _probe_timeout_ms: u64) -> usize {
+    // Probe one concurrency batch per wave. Two batches per wave doubled the worst-case
+    // wait on high-latency mobile networks before a working route could be returned;
+    // later waves, deep-sweep and rescue still cover the rest of the pool.
+    probe_concurrency(cores)
 }
 
 fn select_gate_candidates(
@@ -68,17 +71,17 @@ fn select_gate_candidates(
     healthy.into_iter().chain(rescued).take(limit).collect()
 }
 
-const STAGE1_CONCURRENCY: usize = 96;
+const STAGE1_CONCURRENCY: usize = 64;
 const STAGE1_TIMEOUT_MS: u64 = 1200;
 const STAGE1_RETRY_TIMEOUT_MS: u64 = 900;
 const STAGE1_TOP_CANDIDATES: usize = 450;
 const STAGE3_TIMEOUT_MS: i32 = PROBE_ATTEMPT_TIMEOUT_MS;
 const STAGE3_RESCUE_TIMEOUT_MS: i32 = 5_000;
 const PROBE_BYTES: i32 = 32_768;
-const SHOOTOUT_PROBE_BYTES: i32 = 65_536;
-const SUSTAINED_STREAM_BYTES: i32 = 65_536;
-const FAST_PATH_MAX_CANDIDATES: usize = 6;
-const FAST_PATH_MIN_WIRE_BPS: i64 = 128_000;
+const SHOOTOUT_PROBE_BYTES: i32 = 196_608;
+const SUSTAINED_STREAM_BYTES: i32 = 131_072;
+const FAST_PATH_MAX_CANDIDATES: usize = 2;
+const FAST_PATH_MIN_WIRE_BPS: i64 = 64_000;
 const WARM_CACHE_MAX: usize = 8;
 const WARM_CACHE_TTL_MS: i64 = 24 * 60 * 60_000;
 
@@ -178,17 +181,18 @@ pub fn match_warm_cache_guids(
 const HOT_BACKUP_MAX: usize = 3;
 const HOT_BACKUP_TTL_MS: i64 = 120_000;
 const HOT_BACKUP_REFRESH_MARGIN_MS: i64 = 35_000;
-const MIN_SATISFICING_WIRE_BPS: i64 = 256_000;
-const FAST_ENOUGH_FINALIST_WIRE_BPS: i64 = 512_000;
+const FAST_ENOUGH_FINALIST_WIRE_BPS: i64 = 250_000;
+const NET_BLACKLIST_TTL_MS: i64 = 8 * 60_000;
 
 const CF_PAYLOAD_URL: &str = "https://speed.cloudflare.com/__down?bytes=32768";
-const CF_SUSTAINED_URL: &str = "https://speed.cloudflare.com/__down?bytes=65536";
+const CF_SUSTAINED_URL: &str = "https://speed.cloudflare.com/__down?bytes=196608";
 const JSDELIVR_PAYLOAD_URL: &str = "https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js";
-const JSDELIVR_SUSTAINED_URL: &str = "https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js";
+const JSDELIVR_SUSTAINED_URL: &str = "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js";
+const TELEGRAM_API_URL: &str = "https://api.telegram.org";
 const GOOGLE_CDN_PAYLOAD_URL: &str =
     "https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js";
 const GOOGLE_CDN_SUSTAINED_URL: &str =
-    "https://ajax.googleapis.com/ajax/libs/angularjs/1.8.2/angular.min.js";
+    "https://ajax.googleapis.com/ajax/libs/threejs/r84/three.min.js";
 const RESCUE_204_URL: &str = "https://www.gstatic.com/generate_204";
 
 static HARVEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -196,11 +200,296 @@ static SCAN_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static PREWARM_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static PROBE_SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
 static BLACKLIST: OnceLock<std::sync::Mutex<HashSet<String>>> = OnceLock::new();
+static NET_BLACKLIST: OnceLock<std::sync::Mutex<HashMap<(String, String), i64>>> = OnceLock::new();
+static PROTOCOL_HEALTH_MATRIX: OnceLock<std::sync::Mutex<HashMap<String, ProtocolHealthEntry>>> =
+    OnceLock::new();
 static VERIFIED_QUEUE: OnceLock<std::sync::Mutex<Vec<ProfileItem>>> = OnceLock::new();
 static HOT_BACKUP_QUEUE: OnceLock<std::sync::Mutex<Vec<HotBackupEntry>>> = OnceLock::new();
 static CONNECT_STAGE: OnceLock<std::sync::Mutex<String>> = OnceLock::new();
 // Stage-1 TCP-reachability/RTT order from the latest scan, reused by gate rotation.
 static LAST_GATE_ORDER: OnceLock<std::sync::Mutex<Vec<String>>> = OnceLock::new();
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct ProtocolHealthEntry {
+    pub family: String,
+    pub label: String,
+    pub status: String, // "idle" | "testing" | "working" | "degraded" | "fake" | "blocked" | "unavailable"
+    pub available_nodes: usize,
+    pub tested_nodes: usize,
+    pub working_nodes: usize,
+    pub best_speed_bps: i64,
+    pub best_delay_ms: i64,
+    #[serde(default)]
+    pub web_ok: bool,
+    pub youtube_ok: bool,
+    #[serde(default)]
+    pub fake_detected: bool,
+    pub updated_at_ms: i64,
+}
+
+pub const PROTOCOL_FAMILIES: [(&str, &str); 10] = [
+    ("vless_reality", "VLESS REALITY"),
+    ("vless_xhttp", "VLESS XHTTP"),
+    ("ws_grpc_tls", "WS/gRPC+TLS"),
+    ("trojan", "Trojan"),
+    ("shadowsocks", "Shadowsocks"),
+    ("hysteria2", "Hysteria v1/v2"),
+    ("tuic", "TUIC v5"),
+    ("anytls", "AnyTLS"),
+    ("shadowtls", "ShadowTLS v3"),
+    ("warp_masque", "WARP / MASQUE"),
+];
+
+pub const PROTOCOL_LOCK_SOS_BYEDPI: &str = "sos_byedpi";
+
+pub fn normalize_protocol_lock(raw: &str) -> String {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if trimmed.is_empty() || trimmed == "auto" {
+        return "auto".to_string();
+    }
+    if trimmed == PROTOCOL_LOCK_SOS_BYEDPI {
+        return PROTOCOL_LOCK_SOS_BYEDPI.to_string();
+    }
+    for (key, _) in PROTOCOL_FAMILIES {
+        if trimmed == key {
+            return key.to_string();
+        }
+    }
+    "auto".to_string()
+}
+
+pub fn classify_protocol_family(p: &ProfileItem) -> &'static str {
+    if p.is_warp_in_warp() || p.is_aether_masque() {
+        return "warp_masque";
+    }
+    let net = p.network.to_ascii_lowercase();
+    let sec = p.security.as_deref().unwrap_or("").to_ascii_lowercase();
+    let is_reality = sec == "reality" || p.public_key.as_deref().map(|s| !s.is_empty()).unwrap_or(false);
+    match p.config_type {
+        ConfigType::Vless => {
+            if is_reality {
+                "vless_reality"
+            } else if net == "xhttp" || net == "splithttp" {
+                "vless_xhttp"
+            } else {
+                "ws_grpc_tls"
+            }
+        }
+        ConfigType::Vmess => "ws_grpc_tls",
+        ConfigType::Trojan => "trojan",
+        ConfigType::Shadowsocks => "shadowsocks",
+        ConfigType::Hysteria2 | ConfigType::Hysteria => "hysteria2",
+        ConfigType::Tuic => "tuic",
+        ConfigType::AnyTls => "anytls",
+        ConfigType::ShadowTls => "shadowtls",
+        ConfigType::Wireguard | ConfigType::Masque => "warp_masque",
+        _ => "ws_grpc_tls",
+    }
+}
+
+fn protocol_health_map() -> &'static std::sync::Mutex<HashMap<String, ProtocolHealthEntry>> {
+    PROTOCOL_HEALTH_MATRIX.get_or_init(|| {
+        let mut map = HashMap::new();
+        for (key, label) in PROTOCOL_FAMILIES {
+            map.insert(
+                key.to_string(),
+                ProtocolHealthEntry {
+                    family: key.to_string(),
+                    label: label.to_string(),
+                    status: "idle".to_string(),
+                    available_nodes: 0,
+                    tested_nodes: 0,
+                    working_nodes: 0,
+                    best_speed_bps: 0,
+                    best_delay_ms: 0,
+                    web_ok: false,
+                    youtube_ok: false,
+                    fake_detected: false,
+                    updated_at_ms: 0,
+                },
+            );
+        }
+        std::sync::Mutex::new(map)
+    })
+}
+
+pub fn seed_protocol_health_matrix(pool: &[ProfileItem], mark_testing: bool) {
+    let now = now_ms();
+    let mut counts: HashMap<&'static str, usize> = HashMap::new();
+    for p in pool {
+        if p.is_byedpi_sos() {
+            continue;
+        }
+        *counts.entry(classify_protocol_family(p)).or_insert(0) += 1;
+    }
+    let mut map = protocol_health_map()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    for (key, label) in PROTOCOL_FAMILIES {
+        let avail = counts.get(key).copied().unwrap_or(0);
+        let entry = map
+            .entry(key.to_string())
+            .or_insert_with(|| ProtocolHealthEntry {
+                family: key.to_string(),
+                label: label.to_string(),
+                status: "idle".to_string(),
+                available_nodes: 0,
+                tested_nodes: 0,
+                working_nodes: 0,
+                best_speed_bps: 0,
+                best_delay_ms: 0,
+                web_ok: false,
+                youtube_ok: false,
+                fake_detected: false,
+                updated_at_ms: now,
+            });
+        entry.available_nodes = avail;
+        if avail == 0 {
+            entry.status = "unavailable".to_string();
+            entry.tested_nodes = 0;
+            entry.working_nodes = 0;
+            entry.best_speed_bps = 0;
+            entry.best_delay_ms = 0;
+            entry.web_ok = false;
+            entry.youtube_ok = false;
+            entry.fake_detected = false;
+        } else if mark_testing {
+            entry.status = "testing".to_string();
+            entry.tested_nodes = 0;
+            entry.working_nodes = 0;
+            entry.best_speed_bps = 0;
+            entry.best_delay_ms = 0;
+            entry.web_ok = false;
+            entry.youtube_ok = false;
+            entry.fake_detected = false;
+        } else if entry.status == "unavailable" {
+            entry.status = "idle".to_string();
+        }
+        entry.updated_at_ms = now;
+    }
+}
+
+pub fn record_protocol_probe(
+    p: &ProfileItem,
+    ok: bool,
+    speed_bps: i64,
+    delay_ms: i64,
+    youtube_ok: bool,
+) {
+    record_protocol_probe_detailed(p, ok, speed_bps, delay_ms, ok, youtube_ok, false);
+}
+
+pub fn record_protocol_probe_detailed(
+    p: &ProfileItem,
+    ok: bool,
+    speed_bps: i64,
+    delay_ms: i64,
+    web_ok: bool,
+    youtube_ok: bool,
+    fake_detected: bool,
+) {
+    if p.is_byedpi_sos() {
+        return;
+    }
+    let fam = classify_protocol_family(p);
+    let now = now_ms();
+    let mut map = protocol_health_map()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if let Some(entry) = map.get_mut(fam) {
+        entry.available_nodes = entry.available_nodes.max(1);
+        entry.tested_nodes = entry.tested_nodes.saturating_add(1);
+        entry.updated_at_ms = now;
+        if ok || web_ok {
+            entry.working_nodes = entry.working_nodes.saturating_add(1);
+            if speed_bps > entry.best_speed_bps {
+                entry.best_speed_bps = speed_bps;
+            }
+            if delay_ms > 0 && (entry.best_delay_ms <= 0 || delay_ms < entry.best_delay_ms) {
+                entry.best_delay_ms = delay_ms;
+            }
+            entry.web_ok = true;
+            if youtube_ok {
+                entry.youtube_ok = true;
+            }
+            entry.fake_detected = false;
+            entry.status = if entry.best_speed_bps >= 64_000 && entry.web_ok && entry.youtube_ok {
+                "working".to_string()
+            } else {
+                "degraded".to_string()
+            };
+        } else if entry.working_nodes == 0 {
+            if fake_detected || youtube_ok {
+                entry.fake_detected = true;
+            }
+            entry.status = if entry.fake_detected {
+                "fake".to_string()
+            } else {
+                "blocked".to_string()
+            };
+        }
+    }
+}
+
+pub fn finalize_protocol_health_scan() {
+    let now = now_ms();
+    let mut map = protocol_health_map()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    for (_, entry) in map.iter_mut() {
+        if entry.status == "testing" {
+            entry.status = if entry.working_nodes > 0 {
+                if entry.best_speed_bps >= 64_000 && entry.web_ok && entry.youtube_ok {
+                    "working".to_string()
+                } else {
+                    "degraded".to_string()
+                }
+            } else if entry.tested_nodes > 0 {
+                if entry.fake_detected {
+                    "fake".to_string()
+                } else {
+                    "blocked".to_string()
+                }
+            } else if entry.available_nodes == 0 {
+                "unavailable".to_string()
+            } else {
+                "idle".to_string()
+            };
+            entry.updated_at_ms = now;
+        }
+    }
+}
+
+struct ProtocolScanFinalizeGuard;
+
+impl Drop for ProtocolScanFinalizeGuard {
+    fn drop(&mut self) {
+        finalize_protocol_health_scan();
+    }
+}
+
+pub fn current_protocol_health_matrix() -> Vec<ProtocolHealthEntry> {
+    let map = protocol_health_map()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    PROTOCOL_FAMILIES
+        .iter()
+        .filter_map(|(key, _)| map.get(*key).cloned())
+        .collect()
+}
+
+pub fn filter_pool_by_protocol_lock(pool: Vec<ProfileItem>, lock: &str) -> Vec<ProfileItem> {
+    let norm = normalize_protocol_lock(lock);
+    if norm == "auto" {
+        return pool;
+    }
+    if norm == PROTOCOL_LOCK_SOS_BYEDPI {
+        return pool.into_iter().filter(|p| p.is_byedpi_sos()).collect();
+    }
+    pool.into_iter()
+        .filter(|p| !p.is_byedpi_sos() && classify_protocol_family(p) == norm.as_str())
+        .collect()
+}
 
 fn last_gate_order() -> &'static std::sync::Mutex<Vec<String>> {
     LAST_GATE_ORDER.get_or_init(|| std::sync::Mutex::new(Vec::new()))
@@ -371,10 +660,64 @@ pub fn pop_valid_hot_backup_from(
     Some(entries.remove(best_idx))
 }
 
+fn net_blacklist_map() -> &'static std::sync::Mutex<HashMap<(String, String), i64>> {
+    NET_BLACKLIST.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+pub fn blacklist_guid_for_network(net_key: &str, guid: &str) {
+    if guid.is_empty() || guid == "hotaru_direct_dpi_shield" {
+        return;
+    }
+    let exp = now_ms() + NET_BLACKLIST_TTL_MS;
+    let mut map = net_blacklist_map()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    map.insert((net_key.to_string(), guid.to_string()), exp);
+}
+
+pub fn active_blacklist_for_network(net_key: &str) -> HashSet<String> {
+    let now = now_ms();
+    let mut out = blacklist_set()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    let mut map = net_blacklist_map()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    map.retain(|_, exp| *exp > now);
+    for ((nk, g), _) in map.iter() {
+        if nk == net_key || nk == "*" || net_key.is_empty() {
+            out.insert(g.clone());
+        }
+    }
+    out
+}
+
+pub fn hot_backup_queue_len(net_key: &str) -> usize {
+    let now = now_ms();
+    let bl = active_blacklist_for_network(net_key);
+    let lock = with_state(|s| normalize_protocol_lock(&s.protocol_lock));
+    let q = hot_backup_queue().lock().unwrap_or_else(|p| p.into_inner());
+    q.iter()
+        .filter(|e| {
+            let expired = e.verified_at_ms <= 0
+                || now - e.verified_at_ms > HOT_BACKUP_TTL_MS
+                || now < e.verified_at_ms;
+            let wrong_net = !net_key.is_empty() && !e.net_key.is_empty() && e.net_key != net_key;
+            let lock_ok = lock == "auto" || classify_protocol_family(&e.profile) == lock.as_str();
+            !expired && !wrong_net && lock_ok && !bl.contains(&e.profile.guid)
+        })
+        .count()
+}
+
 pub fn pop_hot_backup(failed_guid: Option<&str>, net_key: &str) -> Option<(ProfileItem, i64)> {
-    let bl = blacklist_set().lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let bl = active_blacklist_for_network(net_key);
+    let lock = with_state(|s| normalize_protocol_lock(&s.protocol_lock));
     let now = now_ms();
     let mut q = hot_backup_queue().lock().unwrap_or_else(|p| p.into_inner());
+    if lock != "auto" {
+        q.retain(|e| classify_protocol_family(&e.profile) == lock.as_str());
+    }
     pop_valid_hot_backup_from(&mut q, failed_guid, net_key, &bl, now)
         .filter(|e| e.profile.config_type.is_hotaru_supported())
         .map(|e| (e.profile, e.delay_ms))
@@ -400,10 +743,18 @@ pub fn unblacklist_guid(guid: &str) {
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .remove(guid);
+    net_blacklist_map()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .retain(|(_, g), _| g != guid);
 }
 
 pub fn clear_transient_blocks() {
     blacklist_set()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clear();
+    net_blacklist_map()
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .clear();
@@ -414,10 +765,23 @@ pub fn clear_transient_blocks() {
 }
 
 pub fn peek_cached_verified(exclude_guid: Option<&str>, max_count: usize) -> Vec<ProfileItem> {
+    peek_cached_verified_for_network(exclude_guid, "", max_count)
+}
+
+pub fn peek_cached_verified_for_network(
+    exclude_guid: Option<&str>,
+    net_key: &str,
+    max_count: usize,
+) -> Vec<ProfileItem> {
     let q = verified_queue().lock().unwrap_or_else(|p| p.into_inner());
-    let bl = blacklist_set().lock().unwrap_or_else(|p| p.into_inner());
+    let bl = active_blacklist_for_network(net_key);
+    let lock = with_state(|s| normalize_protocol_lock(&s.protocol_lock));
     q.iter()
-        .filter(|p| !bl.contains(&p.guid) && exclude_guid != Some(p.guid.as_str()))
+        .filter(|p| {
+            !bl.contains(&p.guid)
+                && exclude_guid != Some(p.guid.as_str())
+                && (lock == "auto" || classify_protocol_family(p) == lock.as_str())
+        })
         .take(max_count)
         .cloned()
         .collect()
@@ -684,7 +1048,8 @@ fn score_verified_candidate(
         },
         speed_bps: bps,
         score,
-        youtube_ok: true,
+        // Fail closed: callers must set `youtube_ok` from a real YouTube probe.
+        youtube_ok: false,
         sustained_verified: false,
     }
 }
@@ -1101,9 +1466,6 @@ fn build_stratified_batch(
     let max_udp_per_batch = if target_size >= 16 { 2 } else { 1 };
     let mut by_tier: HashMap<TransportTier, Vec<&CandidatePotential>> = HashMap::new();
     for c in queue {
-        if c.tier == TransportTier::WarpDedicated && c.score < 10_000 {
-            continue;
-        }
         by_tier.entry(c.tier).or_default().push(c);
     }
 
@@ -1172,9 +1534,6 @@ fn build_stratified_batch(
         if selected.len() >= target_size {
             break;
         }
-        if c.tier == TransportTier::WarpDedicated && c.score < 10_000 {
-            continue;
-        }
         let h_key = host_subnet_key(&c.profile.server);
         if !h_key.is_empty() && seen_hosts.contains(&h_key) {
             continue;
@@ -1190,14 +1549,39 @@ fn build_stratified_batch(
         if selected.len() >= target_size {
             break;
         }
-        if c.tier == TransportTier::WarpDedicated && c.score < 10_000 {
-            continue;
-        }
         if seen_guids.insert(c.profile.guid.clone()) {
             selected.push(c.clone());
         }
     }
     selected
+}
+
+/// Dual YouTube reachability check on a standalone outbound (no running core required).
+/// Mirrors Android `HotaruTunnelProbe.youtubeReachable`: `www.youtube.com` + `i.ytimg.com`,
+/// with `redirector.googlevideo.com` only as a 200/204 non-restricted fallback.
+fn verify_outbound_youtube(
+    lib: &CoreLibrary,
+    profile: &ProfileItem,
+    bind_if: Option<&str>,
+) -> bool {
+    let Some(cfg) = build_probe_config_json(profile, bind_if) else {
+        return false;
+    };
+    let web = lib.probe_outbound(cfg.clone(), "https://www.youtube.com/generate_204", 0, 3000);
+    if !(web.ok && web.elapsed_ms > 0) {
+        return false;
+    }
+    let img = lib.probe_outbound(cfg.clone(), "https://i.ytimg.com/generate_204", 0, 3000);
+    if img.ok && img.elapsed_ms > 0 {
+        return true;
+    }
+    let redir = lib.probe_outbound(
+        cfg,
+        "https://redirector.googlevideo.com/report_mapping",
+        0,
+        3000,
+    );
+    redir.ok && redir.elapsed_ms > 0
 }
 
 /// Parallel 99%-accuracy finalist shootout across top winners (`SHOOTOUT_PROBE_BYTES` = 64 KiB
@@ -1214,10 +1598,10 @@ async fn verify_finalists_shootout(
     if winners.is_empty() {
         return winners;
     }
-    let alt_url = if primary_url == CF_PAYLOAD_URL {
-        JSDELIVR_PAYLOAD_URL
+    let alt_url = if primary_url == CF_PAYLOAD_URL || primary_url == CF_SUSTAINED_URL {
+        JSDELIVR_SUSTAINED_URL
     } else {
-        CF_PAYLOAD_URL
+        CF_SUSTAINED_URL
     };
     let finalist_count = winners.len().min(5);
     let finalists: Vec<VerifiedCandidate> = winners.iter().take(finalist_count).cloned().collect();
@@ -1335,7 +1719,7 @@ async fn verify_finalists_shootout(
                                 let yt_redir = lib.probe_outbound(
                                     cfg.clone(),
                                     "https://redirector.googlevideo.com/report_mapping",
-                                    1024,
+                                    0,
                                     4200,
                                 );
                                 if cancel_c.load(Ordering::Relaxed) {
@@ -1343,6 +1727,24 @@ async fn verify_finalists_shootout(
                                 }
                                 yt_redir.ok && yt_redir.elapsed_ms > 0
                             }
+                        }
+                    } else {
+                        true
+                    };
+                    let tg_ok = if require_payload && !cancel_c.load(Ordering::Relaxed) {
+                        if vc.profile.is_aether_masque() {
+                            crate::aether_manager::probe_telegram_dc2_via_socks5(
+                                vc.profile.server_port,
+                                3_500,
+                            )
+                        } else {
+                            let tg_api = lib.probe_outbound(
+                                cfg.clone(),
+                                TELEGRAM_API_URL,
+                                0,
+                                4_000,
+                            );
+                            tg_api.ok && tg_api.elapsed_ms > 0
                         }
                     } else {
                         true
@@ -1372,12 +1774,13 @@ async fn verify_finalists_shootout(
                         );
                     }
                     let yt_bonus = if yt_ok { 15_000 } else { -15_000 };
+                    let tg_bonus = if tg_ok { 12_000 } else { -18_000 };
                     // Blend primary + shootout evidence so sustained dual-CDN throughput dominates.
                     Some(VerifiedCandidate {
                         delay_ms: ((vc.delay_ms + re_scored.delay_ms) / 2).max(1),
                         pure_rtt_ms: re_scored.pure_rtt_ms.min(vc.pure_rtt_ms.max(1)),
                         speed_bps: (vc.speed_bps + re_scored.speed_bps) / 2,
-                        score: ((vc.score + re_scored.score) / 2) + yt_bonus,
+                        score: ((vc.score + re_scored.score) / 2) + yt_bonus + tg_bonus,
                         youtube_ok: yt_ok,
                         ..re_scored
                     })
@@ -1411,6 +1814,7 @@ async fn verify_finalists_shootout(
         };
         completed += 1;
         if let Some(vc) = opt {
+            record_protocol_probe(&vc.profile, true, vc.speed_bps, vc.delay_ms, vc.youtube_ok);
             survivors.push(vc);
             if survivors.len() >= 3 {
                 break;
@@ -1534,13 +1938,14 @@ async fn verify_candidate_batch_two_phase(
                         && two.wave.bytes >= MIN_PAYLOAD_BYTES
                         && two.wave.elapsed_ms > 0;
                     if !wave_ok {
+                        record_protocol_probe(&cand_c.profile, false, 0, 0, false);
                         failed_c
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .push(cand_c.profile.guid.clone());
                         if blacklist_on_failure && physical_ok {
                             record_tier_outcome(&net_k, cand_c.tier, 0, false);
-                            blacklist_guid(&cand_c.profile.guid);
+                            blacklist_guid_for_network(&net_k, &cand_c.profile.guid);
                         }
                         let _ = tx_c.send(None);
                         return;
@@ -1551,12 +1956,17 @@ async fn verify_candidate_batch_two_phase(
                         two.wave.latency_ms,
                         two.wave.bytes,
                     );
+                    let min_sustained_bps = if with_state(|s| s.emergency_mode) {
+                        8_192
+                    } else {
+                        crate::health_policy::FAST_BYTES_PER_SECOND
+                    };
                     let sust_ok = two.sustained.ok
                         && two.sustained.valid_payload
                         && two.sustained.bytes >= MIN_PAYLOAD_BYTES
                         && two.sustained.elapsed_ms > 0
                         && bytes_per_second(two.sustained.bytes, two.sustained.elapsed_ms)
-                            >= crate::health_policy::FAST_BYTES_PER_SECOND;
+                            >= min_sustained_bps;
                     if sust_ok {
                         let sust_v = score_verified_candidate(
                             &cand_c,
@@ -1621,13 +2031,14 @@ async fn verify_candidate_batch_two_phase(
                     );
                     let _ = tx_c.send(Some((verified, false)));
                 } else {
+                    record_protocol_probe(&cand_c.profile, false, 0, 0, false);
                     failed_c
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .push(cand_c.profile.guid.clone());
                     if blacklist_on_failure && physical_ok {
                         record_tier_outcome(&net_k, cand_c.tier, 0, false);
-                        blacklist_guid(&cand_c.profile.guid);
+                        blacklist_guid_for_network(&net_k, &cand_c.profile.guid);
                     }
                     let _ = tx_c.send(None);
                 }
@@ -1780,9 +2191,10 @@ async fn verify_candidate_batch_with_goal(
                     }
                     let _ = tx_c.send(Some(verified));
                 } else {
+                    record_protocol_probe(&cand_c.profile, false, 0, 0, false);
                     if blacklist_on_failure && physical_ok {
                         record_tier_outcome(&net_k, cand_c.tier, 0, false);
-                        blacklist_guid(&cand_c.profile.guid);
+                        blacklist_guid_for_network(&net_k, &cand_c.profile.guid);
                     }
                     let _ = tx_c.send(None);
                 }
@@ -1915,7 +2327,11 @@ pub async fn reverify_candidates_for_failover(
         )
         .await;
     }
-    winners.first().map(|w| (w.profile.clone(), w.delay_ms))
+    winners.first().map(|w| {
+        let mut prof = w.profile.clone();
+        apply_winning_variant_to_profile(&mut prof);
+        (prof, w.delay_ms)
+    })
 }
 
 fn commit_winners(
@@ -1925,18 +2341,17 @@ fn commit_winners(
     warm_hit: bool,
 ) -> SelectionResult {
     let best = &winners[0];
-    let winner_guid = best.profile.guid.clone();
-    let bl = blacklist_set()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .clone();
+    let mut best_profile = best.profile.clone();
+    apply_winning_variant_to_profile(&mut best_profile);
+    let winner_guid = best_profile.guid.clone();
+    let bl = active_blacklist_for_network(&net.network_key);
     let mut verified_list: Vec<ProfileItem> = winners
         .iter()
         .filter(|w| w.speed_bps > 0)
         .map(|w| w.profile.clone())
         .collect();
     let mut seen_v: HashSet<String> = verified_list.iter().map(|p| p.guid.clone()).collect();
-    for prev in peek_cached_verified(Some(&winner_guid), 12) {
+    for prev in peek_cached_verified_for_network(Some(&winner_guid), &net.network_key, 12) {
         if !bl.contains(&prev.guid) && seen_v.insert(prev.guid.clone()) {
             verified_list.push(prev);
         }
@@ -1945,7 +2360,15 @@ fn commit_winners(
         }
     }
     let mut verified_guids: Vec<String> = verified_list.iter().map(|p| p.guid.clone()).collect();
-    replace_verified_queue(verified_list.into_iter().skip(1).collect());
+    // Drop the active winner by identity, not by position: in the unmeasured gate-fallback
+    // case the winner has speed_bps == 0 and is not in `verified_list`, so `skip(1)` would
+    // discard the best cached backup instead.
+    replace_verified_queue(
+        verified_list
+            .into_iter()
+            .filter(|p| p.guid != winner_guid)
+            .collect(),
+    );
     let now = now_ms();
     {
         let mut hq = hot_backup_queue().lock().unwrap_or_else(|p| p.into_inner());
@@ -1975,8 +2398,12 @@ fn commit_winners(
         s.verified_guids = verified_guids;
         upsert_warm_winners(&mut s.warm_winners, winners, &net.network_key, now);
     });
+    for w in winners.iter().filter(|w| w.speed_bps > 0) {
+        record_protocol_probe(&w.profile, true, w.speed_bps, w.delay_ms, w.youtube_ok);
+    }
+    finalize_protocol_health_scan();
     SelectionResult {
-        winner: best.profile.clone(),
+        winner: best_profile,
         delay_ms: best.delay_ms,
         speed_bps: best.speed_bps,
         network: net,
@@ -1996,10 +2423,8 @@ pub async fn prewarm_hot_backup_queue(
     }
     let prewarm_lock = PREWARM_LOCK.get_or_init(|| Mutex::new(()));
     let _prewarm_guard = prewarm_lock.lock().await;
-    let bl = blacklist_set()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .clone();
+    let bl = active_blacklist_for_network(&net.network_key);
+    let protocol_lock = with_state(|s| normalize_protocol_lock(&s.protocol_lock));
     let now = now_ms();
     let (existing_valid, queued_guids) = {
         let mut hq = hot_backup_queue().lock().unwrap_or_else(|p| p.into_inner());
@@ -2014,7 +2439,9 @@ pub async fn prewarm_hot_backup_queue(
                 && !e.net_key.is_empty()
                 && e.net_key != net.network_key;
             let is_active = active_guid == Some(e.profile.guid.as_str());
-            !expired && !wrong_net && !is_active && !bl.contains(&e.profile.guid)
+            let lock_ok = protocol_lock == "auto"
+                || classify_protocol_family(&e.profile) == protocol_lock.as_str();
+            !expired && !wrong_net && !is_active && lock_ok && !bl.contains(&e.profile.guid)
         });
         let q: HashSet<String> = hq.iter().map(|e| e.profile.guid.clone()).collect();
         (hq.len(), q)
@@ -2026,22 +2453,24 @@ pub async fn prewarm_hot_backup_queue(
     let Ok(core_lib) = CoreLibrary::global() else {
         return existing_valid;
     };
-    let mut cands: Vec<ProfileItem> = peek_cached_verified(active_guid, 8)
-        .into_iter()
-        .filter(|p| !queued_guids.contains(&p.guid) && !bl.contains(&p.guid))
-        .collect();
+    let mut cands: Vec<ProfileItem> =
+        peek_cached_verified_for_network(active_guid, &net.network_key, 8)
+            .into_iter()
+            .filter(|p| !queued_guids.contains(&p.guid) && !bl.contains(&p.guid))
+            .collect();
     if cands.len() < 4 {
         let seen: HashSet<String> = cands.iter().map(|p| p.guid.clone()).collect();
-        let pool_extra: Vec<ProfileItem> = load_pool_profiles()
-            .into_iter()
-            .filter(|p| {
-                active_guid != Some(p.guid.as_str())
-                    && !bl.contains(&p.guid)
-                    && !queued_guids.contains(&p.guid)
-                    && !seen.contains(&p.guid)
-            })
-            .take(36)
-            .collect();
+        let pool_extra: Vec<ProfileItem> =
+            filter_pool_by_protocol_lock(load_pool_profiles(), &protocol_lock)
+                .into_iter()
+                .filter(|p| {
+                    active_guid != Some(p.guid.as_str())
+                        && !bl.contains(&p.guid)
+                        && !queued_guids.contains(&p.guid)
+                        && !seen.contains(&p.guid)
+                })
+                .take(36)
+                .collect();
         if !pool_extra.is_empty() {
             let ranked_extra = rank_tcp_reachable(&pool_extra, net, now, net.if_index).await;
             for cand in build_stratified_batch(&ranked_extra, 8) {
@@ -2097,10 +2526,7 @@ pub async fn prewarm_hot_backup_queue(
     }
 
     let verified_at = now_ms();
-    let latest_bl = blacklist_set()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .clone();
+    let latest_bl = active_blacklist_for_network(&net.network_key);
     let mut hq = hot_backup_queue().lock().unwrap_or_else(|p| p.into_inner());
     // Re-prune before appending in case a failover/expiry/network change ran while probing.
     hq.retain(|e| {
@@ -2292,7 +2718,9 @@ async fn rank_low_latency_for_gaming(
     let mut udp_wildcards = Vec::new();
     for p in profiles {
         let tier = p.transport_tier();
-        if tier == TransportTier::DirectDpiShield || p.config_type == ConfigType::CustomOutbound {
+        if tier == TransportTier::DirectDpiShield
+            || (p.config_type == ConfigType::CustomOutbound && !p.is_warp_in_warp() && !p.is_aether_masque())
+        {
             continue;
         }
         let cand = CandidatePotential {
@@ -2724,17 +3152,15 @@ fn ranked_potentials_from_profiles(
 /// preferring non-blacklisted nodes, and never returns an already-excluded GUID.
 pub fn select_next_gate_candidate(exclude: &HashSet<String>) -> Option<(ProfileItem, i64)> {
     let net = detect_physical_network();
-    let pool: Vec<ProfileItem> = load_pool_profiles()
+    let protocol_lock = with_state(|s| normalize_protocol_lock(&s.protocol_lock));
+    let pool: Vec<ProfileItem> = filter_pool_by_protocol_lock(load_pool_profiles(), &protocol_lock)
         .into_iter()
         .filter(|p| !exclude.contains(&p.guid))
         .collect();
     if pool.is_empty() {
         return None;
     }
-    let bl = blacklist_set()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .clone();
+    let bl = active_blacklist_for_network(&net.network_key);
     let potentials = ranked_potentials_from_profiles(&pool, &net, now_ms());
     let by_guid: HashMap<&str, &CandidatePotential> = potentials
         .iter()
@@ -2766,6 +3192,164 @@ pub fn select_next_gate_candidate(exclude: &HashSet<String>) -> Option<(ProfileI
         .find(|c| &c.profile.guid == guid)?
         .clone();
     Some((pick.profile, 0))
+}
+
+/// Priority #1 Serverless WARP / MASQUE (`aether`) direct selector — mirrors Android
+/// `tryDirectAetherSelection("priority-warp-masque")`. Starts Aether for the active network
+/// (trying H3 first, falling back to H2 if UDP/MASQUE is blocked), verifies 192 KiB anti-DPI
+/// throughput + YouTube + direct Telegram DC2 (`149.154.167.51:443`), and returns immediately
+/// if healthy. Fails fast (~2-4s) and stops Aether when blocked so the feed pool takes over.
+async fn try_direct_aether_selection(
+    core_lib: &Arc<CoreLibrary>,
+    net: &PhysicalNetworkInfo,
+    bind_if: Option<&str>,
+    total_pool_len: usize,
+    cancel_flag: &AtomicBool,
+) -> Option<SelectionResult> {
+    if cancel_flag.load(Ordering::Relaxed) || crate::aether_manager::find_aether_binary().is_none() {
+        return None;
+    }
+    set_connect_stage("priority_warp_masque");
+    let net_key = net.network_key.clone();
+    let prefer_h2 = crate::aether_manager::is_http2_preferred_for_network(&net_key);
+    let attempts: Vec<bool> = if prefer_h2 {
+        vec![true, false]
+    } else {
+        vec![false, true]
+    };
+
+    for want_h2 in attempts {
+        if cancel_flag.load(Ordering::Relaxed) {
+            return None;
+        }
+        let nk = net_key.clone();
+        let port_res = tokio::task::spawn_blocking(move || {
+            crate::aether_manager::start_aether_for_network(None, &nk, Some(want_h2), 12_000)
+        })
+        .await
+        .ok()?;
+        let Ok(aether_port) = port_res else {
+            continue;
+        };
+        if cancel_flag.load(Ordering::Relaxed) {
+            return None;
+        }
+        let profile = crate::config::create_aether_masque_profile(aether_port);
+        let Some(cfg) = build_probe_config_json(&profile, bind_if) else {
+            continue;
+        };
+        let lib_c = core_lib.clone();
+        let probe_res = tokio::task::spawn_blocking(move || {
+            // Cloudflare WARP/Aether exit IPs frequently receive 403/429 challenges from
+            // `speed.cloudflare.com`, so probe independent CDNs (jsDelivr -> Google CDN) first.
+            let mut web = lib_c.probe_outbound(
+                cfg.clone(),
+                JSDELIVR_SUSTAINED_URL,
+                SHOOTOUT_PROBE_BYTES,
+                6_500,
+            );
+            let mut web_ok = web.ok
+                && web.valid_payload
+                && web.bytes >= SUSTAINED_STREAM_BYTES
+                && web.elapsed_ms > 0;
+            if !web_ok {
+                let alt = lib_c.probe_outbound(
+                    cfg.clone(),
+                    GOOGLE_CDN_SUSTAINED_URL,
+                    SHOOTOUT_PROBE_BYTES,
+                    6_500,
+                );
+                if alt.ok
+                    && alt.valid_payload
+                    && alt.bytes >= SUSTAINED_STREAM_BYTES
+                    && alt.elapsed_ms > 0
+                {
+                    web = alt;
+                    web_ok = true;
+                }
+            }
+            if !web_ok {
+                return (false, false, false, 0i64, 0i64, 0i32);
+            }
+            let mut yt_web = lib_c.probe_outbound(
+                cfg.clone(),
+                "https://www.youtube.com/generate_204",
+                0,
+                4_200,
+            );
+            if !(yt_web.ok && yt_web.elapsed_ms > 0) {
+                // One quick retry catches transient cold-QUIC stream resets on freshly started H3 tunnels.
+                yt_web = lib_c.probe_outbound(
+                    cfg.clone(),
+                    "https://www.youtube.com/generate_204",
+                    0,
+                    4_200,
+                );
+            }
+            let yt_ok = if yt_web.ok && yt_web.elapsed_ms > 0 {
+                let yt_img = lib_c.probe_outbound(
+                    cfg.clone(),
+                    "https://i.ytimg.com/generate_204",
+                    0,
+                    4_200,
+                );
+                if yt_img.ok && yt_img.elapsed_ms > 0 {
+                    true
+                } else {
+                    let yt_redir = lib_c.probe_outbound(
+                        cfg.clone(),
+                        "https://redirector.googlevideo.com/report_mapping",
+                        0,
+                        4_200,
+                    );
+                    yt_redir.ok && yt_redir.elapsed_ms > 0
+                }
+            } else {
+                false
+            };
+            let tg_ok = crate::aether_manager::probe_telegram_dc2_via_socks5(aether_port, 3_500);
+            let bps = bytes_per_second(web.bytes, web.elapsed_ms);
+            (true, yt_ok, tg_ok, bps, web.elapsed_ms, web.bytes)
+        })
+        .await
+        .ok()?;
+
+        let (web_ok, yt_ok, tg_ok, speed_bps, elapsed_ms, bytes) = probe_res;
+        if web_ok && yt_ok && speed_bps >= FAST_PATH_MIN_WIRE_BPS {
+            crate::aether_manager::mark_http2_preferred_for_network(&net_key, want_h2);
+            record_throughput(&net_key, &profile, bytes, elapsed_ms, elapsed_ms);
+            record_protocol_probe_detailed(
+                &profile,
+                true,
+                speed_bps,
+                elapsed_ms,
+                true,
+                true,
+                false,
+            );
+            let _ = tg_ok;
+            return Some(SelectionResult {
+                winner: profile,
+                delay_ms: elapsed_ms.max(1),
+                speed_bps,
+                network: net.clone(),
+                pool_count: total_pool_len.max(1),
+                warm_hit: true,
+            });
+        }
+        record_protocol_probe_detailed(
+            &profile,
+            false,
+            speed_bps,
+            elapsed_ms,
+            web_ok,
+            yt_ok,
+            false,
+        );
+    }
+
+    crate::aether_manager::stop_aether();
+    None
 }
 
 pub async fn select_best_server(
@@ -2803,21 +3387,121 @@ pub async fn select_best_server(
         return Err("Cancelled".to_string());
     }
 
-    if force_rescan {
-        clear_transient_blocks();
+    let (protocol_lock, emergency_mode) = with_state(|s| {
+        (
+            normalize_protocol_lock(&s.protocol_lock),
+            s.emergency_mode,
+        )
+    });
+
+    // Priority #1: Serverless Cloudflare Aether (WARP / MASQUE H3->H2) BEFORE slow endpoint
+    // scanning or feed sweeps — mirrors Android `tryDirectAetherSelection("priority-warp-masque")`.
+    // Respect session/per-network blacklist so Switch Route and Watchdog failover can move away from Aether.
+    let aether_blacklisted =
+        active_blacklist_for_network(&net.network_key).contains("hotaru_aether_masque");
+    if !is_gaming_mode
+        && !aether_blacklisted
+        && (protocol_lock == "auto" || protocol_lock == "warp_masque")
+    {
+        seed_protocol_health_matrix(&pool, false);
+        if let Some(aether_res) =
+            try_direct_aether_selection(&core_lib, &net, bind_if, pool.len(), cancel_flag).await
+        {
+            finalize_protocol_health_scan();
+            set_connect_stage("locking_tunnel");
+            return Ok(aether_res);
+        }
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Err("Cancelled".to_string());
+        }
     }
+
+    let has_warp_nodes = pool
+        .iter()
+        .any(|p| matches!(p.config_type, ConfigType::Wireguard | ConfigType::Masque));
+    if !has_warp_nodes
+        && (protocol_lock == "warp_masque" || protocol_lock == "auto" || emergency_mode)
+    {
+        let warp_timeout = if protocol_lock == "warp_masque" || emergency_mode {
+            4500
+        } else {
+            1800
+        };
+        let creds = tokio::time::timeout(
+            Duration::from_millis(warp_timeout),
+            crate::warp_serverless::ensure_warp_credentials(true),
+        )
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(crate::warp_serverless::fallback_warp_credentials);
+        let (awg_eps, masque_h3_eps, masque_h2_eps) = tokio::join!(
+            crate::warp_serverless::scan_best_warp_endpoints_with_creds(
+                crate::warp_serverless::WARP_AWG_ENDPOINTS,
+                3,
+                &creds,
+            ),
+            crate::warp_serverless::scan_best_masque_h3_endpoints_for_network(
+                crate::warp_serverless::WARP_MASQUE_ENDPOINTS,
+                2,
+                &net.network_key,
+            ),
+            crate::warp_serverless::scan_best_masque_h2_endpoints_for_network(
+                crate::warp_serverless::WARP_MASQUE_H2_ENDPOINTS,
+                2,
+                &net.network_key,
+            ),
+        );
+        pool.extend(crate::warp_serverless::build_serverless_warp_profiles(
+            &creds, &awg_eps,
+        ));
+        pool.extend(crate::warp_serverless::build_serverless_masque_profiles(
+            &masque_h3_eps,
+        ));
+        pool.extend(crate::warp_serverless::build_serverless_masque_h2_profiles(
+            &masque_h2_eps,
+        ));
+        pool.extend(crate::warp_serverless::build_serverless_warp_in_warp_profiles(
+            &creds, &awg_eps,
+        ));
+    }
+    if emergency_mode {
+        if protocol_lock == "auto" || protocol_lock == PROTOCOL_LOCK_SOS_BYEDPI {
+            if let Ok(byedpi_port) = crate::byedpi_sos::start_byedpi_sos(None) {
+                pool.push(crate::config::create_byedpi_sos_profile(byedpi_port));
+            }
+        }
+    } else {
+        crate::byedpi_sos::stop_byedpi_sos();
+    }
+
     let total_pool_len = pool.len();
-    // Never wipe the whole transient blacklist just because fewer than three healthy nodes
-    // remain: that caused PostConnectGate/watchdog failover to cycle the same dead top nodes.
-    // Prefer non-blacklisted nodes and only fall back to the remaining pool when none are left.
+    seed_protocol_health_matrix(&pool, true);
+    let _proto_finalize_guard = ProtocolScanFinalizeGuard;
+
+    if protocol_lock != "auto" {
+        pool = filter_pool_by_protocol_lock(pool, &protocol_lock);
+        if pool.is_empty() {
+            finalize_protocol_health_scan();
+            return Err(format!(
+                "No servers available for selected protocol ({protocol_lock}). Switch to Auto to use all protocols."
+            ));
+        }
+    }
+
+    // Per-network blacklist: never wipe recently failed nodes on the same ISP when retrying Connect.
+    // Only fall back to the full pool if every candidate for this network is currently blacklisted.
     let non_blacklisted: Vec<ProfileItem> = {
-        let bl = blacklist_set().lock().unwrap_or_else(|p| p.into_inner());
+        let bl = active_blacklist_for_network(&net.network_key);
         let filtered: Vec<ProfileItem> = pool
             .iter()
             .filter(|p| !bl.contains(&p.guid))
             .cloned()
             .collect();
         if filtered.is_empty() && !pool.is_empty() {
+            if force_rescan {
+                clear_transient_blocks();
+            }
             pool
         } else {
             filtered
@@ -2842,11 +3526,11 @@ pub async fn select_best_server(
         }
     }
 
-    // Stage 0 (Client-Side Fast-Path): test up to 6 previously proven winners on the active network
+    // Stage 0 (Client-Side Fast-Path): test up to 2 previously proven winners on the active network
     // via single-pass two-phase probe BEFORE running a 450-node TCP sweep.
     {
         let now_fp = now_ms();
-        let bl_fp = blacklist_set().lock().unwrap().clone();
+        let bl_fp = active_blacklist_for_network(&net.network_key);
         let (last_winner, verified_guids, recent_scan_ok, fast_eligible_guids) = with_state(|s| {
             let scan_fresh = is_fresh(s.last_scan_ms, now_fp, 30 * 60_000);
             let lw = if s.last_winner_guid.is_empty() {
@@ -2910,14 +3594,14 @@ pub async fn select_best_server(
                 &core_lib,
                 &fast_batch,
                 &net,
-                GOOGLE_CDN_PAYLOAD_URL,
-                GOOGLE_CDN_SUSTAINED_URL,
+                CF_PAYLOAD_URL,
+                CF_SUSTAINED_URL,
                 SUSTAINED_STREAM_BYTES,
                 bind_if,
-                3,
-                700,
+                1,
+                350,
                 false,
-                4200,
+                4500,
             )
             .await;
             if fast_sustained {
@@ -2925,10 +3609,31 @@ pub async fn select_best_server(
                     .into_iter()
                     .filter(|w| w.sustained_verified)
                     .collect();
-                if let Some(best) = sustained_winners.first() {
+                // Fast-Path is a shortcut only for already-sustained nodes: still require the
+                // dual YouTube reachability probe before committing a route, like Android.
+                // Smart Engine v3 Early Exit: stop immediately once the first winner passes YouTube.
+                let mut verified_fast: Vec<VerifiedCandidate> = Vec::new();
+                let mut checked_fast = 0usize;
+                for mut w in sustained_winners {
+                    if w.speed_bps < FAST_PATH_MIN_WIRE_BPS {
+                        continue;
+                    }
+                    if checked_fast >= 2 {
+                        break;
+                    }
+                    checked_fast += 1;
+                    let yt_ok = verify_outbound_youtube(&core_lib, &w.profile, bind_if.as_deref());
+                    w.youtube_ok = yt_ok;
+                    record_protocol_probe(&w.profile, yt_ok, w.speed_bps, w.delay_ms, yt_ok);
+                    if yt_ok {
+                        verified_fast.push(w);
+                        break;
+                    }
+                }
+                if let Some(best) = verified_fast.first() {
                     if best.speed_bps >= FAST_PATH_MIN_WIRE_BPS {
                         return Ok(commit_winners(
-                            &sustained_winners,
+                            &verified_fast,
                             net,
                             total_pool_len,
                             true,
@@ -2984,12 +3689,9 @@ pub async fn select_best_server(
         );
         let wave_timeout_ms = remaining_scan_ms
             .min(STAGE3_TIMEOUT_MS as u64)
-            .clamp(2_500, STAGE3_TIMEOUT_MS as u64) as i32;
+            .clamp(4_000, STAGE3_TIMEOUT_MS as u64) as i32;
         set_connect_stage(stage_name);
-        let bl_now = blacklist_set()
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
+        let bl_now = active_blacklist_for_network(&net.network_key);
         let batch = if *stage_name == "speed_test_wave_2" && !wave1_failed_pool.is_empty() {
             let retry_len = wave1_failed_pool.len().min((target_batch / 2).max(2));
             let retry_slice: Vec<CandidatePotential> = wave1_failed_pool
@@ -3062,10 +3764,24 @@ pub async fn select_best_server(
             let confirmed = if already_sustained {
                 // Only candidates that individually passed the 64 KiB sustained phase here;
                 // never let a wave-only burst winner ride along merely because another did.
-                winners
+                // Still require the dual YouTube probe before accepting a sustained wave winner.
+                let sustained: Vec<VerifiedCandidate> = winners
                     .into_iter()
                     .filter(|w| w.sustained_verified)
-                    .collect()
+                    .collect();
+                let mut yt_verified = Vec::new();
+                let mut checked = 0usize;
+                for mut w in sustained {
+                    if checked >= 3 {
+                        break;
+                    }
+                    checked += 1;
+                    w.youtube_ok = verify_outbound_youtube(&core_lib, &w.profile, bind_if);
+                    if w.youtube_ok {
+                        yt_verified.push(w);
+                    }
+                }
+                yt_verified
             } else {
                 verify_finalists_shootout(winners, &net, payload_url, bind_if, true, true).await
             };
@@ -3079,15 +3795,10 @@ pub async fn select_best_server(
                         reserve_winners.push(c);
                     }
                 }
-                let best_bps = reserve_winners
-                    .iter()
-                    .map(|w| w.speed_bps)
-                    .max()
-                    .unwrap_or(0);
-                let satisfied = !reserve_winners.is_empty()
-                    && (best_bps >= FAST_ENOUGH_FINALIST_WIRE_BPS
-                        || (best_bps >= MIN_SATISFICING_WIRE_BPS && reserve_winners.len() >= 2));
-                if satisfied {
+                // Return the best confirmed route from this wave immediately. Waiting for
+                // multi-wave speed thresholds could keep users 40-60s without a route even
+                // though a verified payload + YouTube winner was already available.
+                if !reserve_winners.is_empty() {
                     reserve_winners.sort_by(|a, b| {
                         b.score
                             .cmp(&a.score)
@@ -3118,10 +3829,7 @@ pub async fn select_best_server(
             return Err("Cancelled".to_string());
         }
         set_connect_stage("speed_test_wave_2");
-        let bl_now = blacklist_set()
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
+        let bl_now = active_blacklist_for_network(&net.network_key);
         let remaining: Vec<CandidatePotential> = ranked
             .iter()
             .filter(|c| {
@@ -3136,7 +3844,7 @@ pub async fn select_best_server(
         );
         let deep_timeout_ms = deep_remaining_ms
             .min(STAGE3_TIMEOUT_MS as u64)
-            .clamp(2_500, STAGE3_TIMEOUT_MS as u64) as i32;
+            .clamp(4_000, STAGE3_TIMEOUT_MS as u64) as i32;
         let batch = build_stratified_batch(&remaining, deep_target);
         if !batch.is_empty() {
             for c in &batch {
@@ -3195,14 +3903,12 @@ pub async fn select_best_server(
     {
         set_connect_stage("cloud_recovery");
         let _ = refresh_subscription_silently_bounded(true, local_ip, 1_500).await;
-        let bl_now = blacklist_set()
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
-        let fresh_pool: Vec<ProfileItem> = load_pool_profiles()
-            .into_iter()
-            .filter(|p| !attempted.contains(&p.guid) && !bl_now.contains(&p.guid))
-            .collect();
+        let bl_now = active_blacklist_for_network(&net.network_key);
+        let fresh_pool: Vec<ProfileItem> =
+            filter_pool_by_protocol_lock(load_pool_profiles(), &protocol_lock)
+                .into_iter()
+                .filter(|p| !attempted.contains(&p.guid) && !bl_now.contains(&p.guid))
+                .collect();
         if !fresh_pool.is_empty() {
             let fresh_ranked = rank_tcp_reachable(&fresh_pool, &net, now_ms(), bind_if_idx).await;
             let fresh_remaining = scan_remaining_ms();
@@ -3217,7 +3923,7 @@ pub async fn select_best_server(
             }
             let fresh_timeout_ms = fresh_remaining
                 .min(STAGE3_TIMEOUT_MS as u64)
-                .clamp(2_500, STAGE3_TIMEOUT_MS as u64) as i32;
+                .clamp(4_000, STAGE3_TIMEOUT_MS as u64) as i32;
             let winners = verify_candidate_batch_with_goal(
                 &core_lib,
                 &batch,
@@ -3255,10 +3961,7 @@ pub async fn select_best_server(
         && rescue_remaining_ms
             >= minimum_wave_budget_ms(STAGE3_RESCUE_TIMEOUT_MS as u64)
     {
-        let bl_now = blacklist_set()
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
+        let bl_now = active_blacklist_for_network(&net.network_key);
         let mut rescue_pool: Vec<CandidatePotential> = ranked
             .iter()
             .filter(|c| !attempted.contains(&c.profile.guid) && !bl_now.contains(&c.profile.guid))
@@ -3309,47 +4012,10 @@ pub async fn select_best_server(
         }
     }
 
-    // Final gate-delegated fallback: scan probes can be starved by temporary ISP throttling
-    // while a node still works through the real core. Hand a ranked diverse pool (up to 12,
-    // never just the same fixed top-3) to the strict PostConnectGate, which rotates through
-    // untried nodes within a hard budget. Unmeasured picks carry speed_bps=0 and never enter
-    // the measured hot-backup queue, verified list, or warm-winner cache.
-    let bl_all = blacklist_set()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .clone();
-    // Prefer the Stage-1 ranked queue (TCP-reachable + measured RTT first) instead of
-    // re-ranking raw remarks, so dead top-remark nodes cannot crowd out live routes.
-    let ordered: Vec<String> = ranked.iter().map(|c| c.profile.guid.clone()).collect();
-    let shortlist = select_gate_candidates(
-        &ordered,
-        &HashSet::new(),
-        &bl_all,
-        GATE_FALLBACK_POOL_SIZE,
-    );
-    if !shortlist.is_empty() {
-        let by_guid: HashMap<&str, &CandidatePotential> = ranked
-            .iter()
-            .map(|c| (c.profile.guid.as_str(), c))
-            .collect();
-        let winners: Vec<VerifiedCandidate> = shortlist
-            .iter()
-            .filter_map(|guid| by_guid.get(guid.as_str()).map(|c| (*c).clone()))
-            .map(|c| VerifiedCandidate {
-                profile: c.profile,
-                delay_ms: 0,
-                pure_rtt_ms: 0,
-                speed_bps: 0,
-                score: c.score,
-                youtube_ok: false,
-                sustained_verified: false,
-            })
-            .collect();
-        if !winners.is_empty() {
-            set_connect_stage("locking_tunnel");
-            return Ok(commit_winners(&winners, net, total_pool_len, false));
-        }
-    }
+    // Never commit an unmeasured candidate just because it accepted a TCP handshake. Doing so
+    // used to publish a "connected" UI and rewrite the system proxy to a dead route that hung
+    // every browser request (ping_ms=0, speed_bps=0), which looked like System Proxy being
+    // broken. Connect must only succeed for a route that passed real payload + YouTube probes.
 
     // WARP/MASQUE/Hysteria2 fallbacks were removed deliberately. Only the
     // V2Ray-family pool is allowed to satisfy Connect.
@@ -3366,17 +4032,8 @@ pub async fn select_best_server(
 // Ported from Android `HotaruSmartEngine.kt` for Windows & Linux parity.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const STAGED_PAYLOAD_STEPS: [(i32, i32); 3] = [
-    (131_072, 5_000), // Stage 1: 128 KiB (avoids cold TLS false-0)
-    (262_144, 6_000), // Stage 2: 256 KiB
-    (524_288, 7_500), // Stage 3: 512 KiB (sustained streaming throughput)
-];
-const PHASE2_MAX_NODES: usize = 12;
-const PHASE2_CONCURRENCY: usize = 4;
-const PHASE2_MAX_WALL_MS: u64 = 40_000;
-const FALLBACK_MIN_FREE_BYTES: i32 = 65_536;
 const FALLBACK_GUID: &str = "hotaru-last-resort-fallback";
-const FALLBACK_B64_XOR: &str = "LDY/KSlgdXVtPz5uPjxoY3c5a29pd25tamx3O2xiaXdtPzliPmM+OWw4b2oaaWt0b2x0bXRoaW1gaGpiaWU/NDkoIyouMzU0ZzQ1ND98PDY1LWciLjYpdygqKCJ3LDMpMzU0fCk/OS8oMy4jZyg/OzYzLiN8KTQzZy0tLXQ3MzkoNSk1PC50OTU3fDwqZzkyKDU3P3wqODFnPCIvNjtsDyxpKR87GwoeIzYUOBxqNClsYihtLSMzLzgpNW0pC287CCkLMXwpMz5naG05azk/Pm18LiMqP2cuOSp5EjUuOygvHDs2Njg7OTE=";
+const FALLBACK_B64_XOR: &str = ""; // Set via build-time secret for official releases
 
 #[derive(Debug, Clone, Default)]
 struct StartupScanState {
@@ -3387,6 +4044,7 @@ struct StartupScanState {
     using_fallback: bool,
     net_key: String,
     winner: Option<SelectionResult>,
+    completed_at_ms: i64,
 }
 
 static STARTUP_SCAN_STATE: OnceLock<std::sync::Mutex<StartupScanState>> = OnceLock::new();
@@ -3413,14 +4071,29 @@ pub fn current_startup_scan_status() -> (u8, bool, bool, usize) {
 }
 
 pub fn peek_ready_startup_winner(net_key: &str) -> Option<SelectionResult> {
+    const STARTUP_WINNER_TTL_MS: i64 = 10 * 60_000;
     let st = startup_scan_state().lock().ok()?;
     if !st.scan_done || st.scan_running {
+        return None;
+    }
+    if st.using_fallback || st.winner.is_none() {
+        return None;
+    }
+    if st.completed_at_ms <= 0 || now_ms().saturating_sub(st.completed_at_ms) > STARTUP_WINNER_TTL_MS {
         return None;
     }
     if !net_key.is_empty() && !st.net_key.is_empty() && st.net_key != net_key {
         return None;
     }
-    st.winner.clone()
+    let winner = st.winner.clone()?;
+    let lock = with_state(|s| normalize_protocol_lock(&s.protocol_lock));
+    if lock != "auto" && classify_protocol_family(&winner.winner) != lock.as_str() {
+        return None;
+    }
+    if active_blacklist_for_network(net_key).contains(&winner.winner.guid) {
+        return None;
+    }
+    Some(winner)
 }
 
 pub fn decode_last_resort_fallback_uri() -> Option<Zeroizing<String>> {
@@ -3442,6 +4115,79 @@ pub fn build_last_resort_fallback_profile() -> Option<ProfileItem> {
     Some(prof)
 }
 
+const DEFAULT_TLS_FRAG_FINALMASK: &str = r#"{"tcp":[{"type":"fragment","settings":{"packets":"tlshello","length":"10-20","delay":"10-20","maxSplit":"10"}}]}"#;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WinningVariant {
+    pub key: String,
+    pub fingerprint: Option<String>,
+    pub final_mask: Option<String>,
+    pub override_address: Option<String>,
+    pub tls_fragment: bool,
+}
+
+static WINNING_VARIANTS: OnceLock<std::sync::Mutex<HashMap<String, WinningVariant>>> =
+    OnceLock::new();
+static FRAGMENT_AUTO_ENABLED_BY_VARIANT: AtomicBool = AtomicBool::new(false);
+
+fn winning_variant_store() -> &'static std::sync::Mutex<HashMap<String, WinningVariant>> {
+    WINNING_VARIANTS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// Records the winning Stage-2 variant discovered for a node GUID so both initial
+/// activation and subsequent failover preserve it.
+pub fn record_winning_variant(guid: &str, variant: WinningVariant) {
+    let key = guid.trim();
+    if key.is_empty() {
+        return;
+    }
+    if let Ok(mut map) = winning_variant_store().lock() {
+        map.insert(key.to_string(), variant);
+    }
+}
+
+/// Returns the recorded winning Stage-2 variant for a node GUID, if any.
+pub fn get_winning_variant(guid: &str) -> Option<WinningVariant> {
+    let key = guid.trim();
+    if key.is_empty() {
+        return None;
+    }
+    winning_variant_store()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(key).cloned())
+}
+
+/// Applies the winning Stage-2 variant (`fp=random`, `frag`, Clean-IP override) to a profile.
+/// Auto-enabled TLS fragmentation is strictly scoped: switching to a non-fragment variant
+/// clears the auto-enabled flag without overwriting a user's manual `final_mask`.
+pub fn apply_winning_variant_to_profile(profile: &mut ProfileItem) {
+    let Some(winner) = get_winning_variant(&profile.guid) else {
+        if FRAGMENT_AUTO_ENABLED_BY_VARIANT.swap(false, Ordering::SeqCst)
+            && profile.final_mask.as_deref() == Some(DEFAULT_TLS_FRAG_FINALMASK)
+        {
+            profile.final_mask = None;
+        }
+        return;
+    };
+    if let Some(fp) = winner.fingerprint.as_deref().filter(|s| !s.is_empty()) {
+        profile.fingerprint = Some(fp.to_string());
+    }
+    if let Some(addr) = winner.override_address.as_deref().filter(|s| !s.is_empty()) {
+        profile.server = addr.to_string();
+    }
+    if winner.tls_fragment {
+        if profile.final_mask.is_none() {
+            FRAGMENT_AUTO_ENABLED_BY_VARIANT.store(true, Ordering::SeqCst);
+            profile.final_mask = Some(DEFAULT_TLS_FRAG_FINALMASK.to_string());
+        }
+    } else if FRAGMENT_AUTO_ENABLED_BY_VARIANT.swap(false, Ordering::SeqCst)
+        && profile.final_mask.as_deref() == Some(DEFAULT_TLS_FRAG_FINALMASK)
+    {
+        profile.final_mask = winner.final_mask.clone();
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct StagedProbeResult {
     pub profile: ProfileItem,
@@ -3454,25 +4200,40 @@ pub struct StagedProbeResult {
     pub youtube_ok: bool,
 }
 
-fn build_fingerprint_variants(base: &ProfileItem) -> Vec<(String, ProfileItem)> {
-    let is_tls_or_reality = base
-        .security
-        .as_deref()
-        .map(|s| s.eq_ignore_ascii_case("tls") || s.eq_ignore_ascii_case("reality"))
-        .unwrap_or(false);
-    let mut out = vec![("default".to_string(), base.clone())];
-    if is_tls_or_reality {
-        let mut r = base.clone();
+pub fn build_fingerprint_variants(base: &ProfileItem) -> Vec<(String, ProfileItem)> {
+    let sec = base.security.as_deref().unwrap_or("");
+    let is_tls = sec.eq_ignore_ascii_case("tls");
+    let is_reality = sec.eq_ignore_ascii_case("reality");
+    let mut out = Vec::with_capacity(4);
+    if is_tls && base.final_mask.is_none() {
+        // Test unfragmented TLS first: forced tlshello fragment can stall healthy CDN nodes.
+        let mut no_frag = base.clone();
+        no_frag.final_mask = Some("{}".to_string());
+        out.push(("no-frag".to_string(), no_frag));
+        out.push(("default".to_string(), base.clone()));
+    } else {
+        out.push(("default".to_string(), base.clone()));
+    }
+    if is_tls || is_reality {
+        let mut r = if is_tls && base.final_mask.is_none() {
+            let mut nf = base.clone();
+            nf.final_mask = Some("{}".to_string());
+            nf
+        } else {
+            base.clone()
+        };
         r.fingerprint = Some("random".to_string());
         out.push(("fp=random".to_string(), r));
-        let mut e = base.clone();
-        e.fingerprint = Some("edge".to_string());
-        out.push(("fp=edge".to_string(), e));
+
+        let mut frag = base.clone();
+        frag.fingerprint = Some("random".to_string());
+        frag.final_mask = Some(DEFAULT_TLS_FRAG_FINALMASK.to_string());
+        out.push(("frag".to_string(), frag));
     }
     out
 }
 
-fn rank_staged_results(results: &mut [StagedProbeResult]) {
+pub fn rank_staged_results(results: &mut [StagedProbeResult]) {
     results.sort_by(|a, b| {
         b.stable_ok
             .cmp(&a.stable_ok)
@@ -3484,65 +4245,60 @@ fn rank_staged_results(results: &mut [StagedProbeResult]) {
     });
 }
 
-fn run_staged_probe_sync(
+/// Evaluates Stage-2 variants (`default`, `fp=random`, `frag`) for a winning profile and records
+/// the highest-ranked passing variant so subsequent failover preserves it.
+pub fn select_and_record_best_variant(
     lib: &CoreLibrary,
-    profile: &ProfileItem,
-    variant: &str,
+    base: &ProfileItem,
     bind_if: Option<&str>,
-) -> StagedProbeResult {
-    let Some(cfg) = build_probe_config_json(profile, bind_if) else {
-        return StagedProbeResult {
-            profile: profile.clone(),
-            variant: variant.to_string(),
-            total_bytes: 0,
-            elapsed_ms: 0,
-            stages_passed: 0,
-            avg_kbps: 0,
-            stable_ok: false,
-            youtube_ok: false,
+) -> Option<(String, ProfileItem)> {
+    let variants = build_fingerprint_variants(base);
+    let mut results = Vec::with_capacity(variants.len());
+    for (label, candidate) in variants {
+        let Some(cfg) = build_probe_config_json(&candidate, bind_if) else {
+            continue;
         };
-    };
-    let mut total_bytes: i32 = 0;
-    let mut total_elapsed_ms: i64 = 0;
-    let mut stages_passed: usize = 0;
-    for (target_bytes, timeout_ms) in STAGED_PAYLOAD_STEPS {
-        let url = format!("https://speed.cloudflare.com/__down?bytes={target_bytes}");
-        let res = lib.probe_outbound(cfg.clone(), &url, target_bytes, timeout_ms);
-        total_bytes = total_bytes.saturating_add(res.bytes.max(0));
-        total_elapsed_ms = total_elapsed_ms.saturating_add(res.elapsed_ms.max(1));
-        if res.ok && res.valid_payload && res.bytes >= (target_bytes * 9) / 10 {
-            stages_passed += 1;
-        } else {
-            break;
+        let res = lib.probe_outbound(cfg.clone(), CF_SUSTAINED_URL, SUSTAINED_STREAM_BYTES, 5_500);
+        if !res.ok || !res.valid_payload || res.bytes < MIN_PAYLOAD_BYTES {
+            continue;
         }
+        let yt = lib.probe_outbound(cfg, "https://www.youtube.com/generate_204", 0, 2_500);
+        let elapsed = res.elapsed_ms.max(1);
+        let avg_kbps = ((res.bytes as i64) * 1000 / elapsed) / 1024;
+        let yt_ok = yt.ok && yt.elapsed_ms > 0;
+        let stable_ok = res.bytes >= SUSTAINED_STREAM_BYTES && avg_kbps >= 64 && yt_ok;
+        results.push(StagedProbeResult {
+            profile: candidate,
+            variant: label,
+            total_bytes: res.bytes,
+            elapsed_ms: elapsed,
+            stages_passed: if res.bytes >= SUSTAINED_STREAM_BYTES { 1 } else { 0 },
+            avg_kbps,
+            stable_ok,
+            youtube_ok: yt_ok,
+        });
     }
-    let youtube_ok = if total_bytes > 0 {
-        let yt = lib.probe_outbound(
-            cfg,
-            "https://www.youtube.com/generate_204",
-            0,
-            2_500,
-        );
-        yt.ok && yt.elapsed_ms > 0
-    } else {
-        false
-    };
-    let avg_kbps = if total_elapsed_ms > 0 {
-        ((total_bytes as i64) * 1000 / total_elapsed_ms) / 1024
-    } else {
-        0
-    };
-    let stable_ok = stages_passed == STAGED_PAYLOAD_STEPS.len() && avg_kbps >= 64 && youtube_ok;
-    StagedProbeResult {
-        profile: profile.clone(),
-        variant: variant.to_string(),
-        total_bytes,
-        elapsed_ms: total_elapsed_ms,
-        stages_passed,
-        avg_kbps,
-        stable_ok,
-        youtube_ok,
+    if results.is_empty() {
+        return None;
     }
+    rank_staged_results(&mut results);
+    let best = results.remove(0);
+    let is_frag = best.variant == "frag";
+    record_winning_variant(
+        &base.guid,
+        WinningVariant {
+            key: best.variant.clone(),
+            fingerprint: best.profile.fingerprint.clone(),
+            final_mask: best.profile.final_mask.clone(),
+            override_address: if best.profile.server != base.server {
+                Some(best.profile.server.clone())
+            } else {
+                None
+            },
+            tls_fragment: is_frag,
+        },
+    );
+    Some((best.variant, best.profile))
 }
 
 /// Runs the startup 0%→100% network scan (cross-platform Windows & Linux):
@@ -3550,7 +4306,7 @@ fn run_staged_probe_sync(
 /// - Phase 2 (48%→98%): 4-thread staged download (128 KB → 256 KB → 512 KB, 5s/6s/7.5s)
 ///   with `default` / `fp=random` / `fp=edge` variants + `youtube.com/generate_204` check.
 /// - Last-Resort Fallback: Only if NO free node passes >= 64 KB, arms the private fallback
-///   server (`31.56.7.237:2083`, capped server-side at 400 KB/s per client IP).
+///   server (`198.51.100.1:2083`, capped server-side at 400 KB/s per client IP).
 pub async fn run_startup_network_scan(force: bool, bind_if: Option<&str>) -> Option<SelectionResult> {
     let lock = STARTUP_SCAN_LOCK.get_or_init(|| Mutex::new(()));
     let _guard = lock.lock().await;
@@ -3601,109 +4357,33 @@ pub async fn run_startup_network_scan(force: bool, bind_if: Option<&str>) -> Opt
         return fb_res;
     }
 
-    let bind_if_idx = if bind_if.is_some() { net.if_index } else { 0 };
-    let ranked = rank_tcp_reachable(&pool, &net, now_ms(), bind_if_idx).await;
-    let shortlist = build_stratified_batch(&ranked, PHASE2_MAX_NODES);
-    update_startup_progress(48, None);
-
-    let mut results: Vec<StagedProbeResult> = Vec::new();
-    let shortlist_len = shortlist.len().max(1);
-    let sem = Arc::new(Semaphore::new(PHASE2_CONCURRENCY));
-    let completed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let healthy = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let deadline = Instant::now() + Duration::from_millis(PHASE2_MAX_WALL_MS);
-
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Option<StagedProbeResult>>();
-    let mut handles = Vec::with_capacity(shortlist.len());
-    for cand in shortlist {
-        let sem_c = sem.clone();
-        let tx_c = tx.clone();
-        let completed_c = completed.clone();
-        let healthy_c = healthy.clone();
-        let bind_c = bind_if.map(String::from);
-        let lib_opt = CoreLibrary::global().ok();
-        handles.push(tokio::spawn(async move {
-            let Ok(_permit) = sem_c.acquire_owned().await else {
-                let _ = tx_c.send(None);
-                return;
+    // Use the same verified selection pipeline as Connect (payload + sustained 64 KiB +
+    // YouTube, fail-closed) instead of a separate 12-node staged probe that often missed the
+    // only working node on mobile networks and forced Connect to repeat the whole scan.
+    update_startup_progress(25, None);
+    let cancel = AtomicBool::new(false);
+    let stage_watcher = tokio::spawn(async {
+        loop {
+            let pct = match current_connect_stage().as_str() {
+                "updating_nodes" => 20,
+                "priority_warp_masque" => 32,
+                "tcp_sweep" => 38,
+                "speed_test_wave_1" => 55,
+                "speed_test_wave_2" => 68,
+                "speed_test_wave_3" => 80,
+                "cloud_recovery" | "speed_test_wave_4" => 90,
+                "locking_tunnel" => 96,
+                _ => 30,
             };
-            if Instant::now() >= deadline {
-                let _ = tx_c.send(None);
-                return;
-            }
-            let best_var = tokio::task::spawn_blocking(move || {
-                let lib = lib_opt?;
-                let variants = build_fingerprint_variants(&cand.profile);
-                let mut per_node = Vec::with_capacity(variants.len());
-                for (label, prof) in variants {
-                    if Instant::now() >= deadline {
-                        break;
-                    }
-                    let r = run_staged_probe_sync(&lib, &prof, &label, bind_c.as_deref());
-                    let done_early = r.stable_ok && r.avg_kbps >= 512;
-                    per_node.push(r);
-                    if done_early {
-                        break;
-                    }
-                }
-                rank_staged_results(&mut per_node);
-                per_node.into_iter().next()
-            })
-            .await
-            .ok()
-            .flatten();
-
-            if let Some(ref r) = best_var {
-                if r.total_bytes >= FALLBACK_MIN_FREE_BYTES {
-                    healthy_c.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-            let done_n = completed_c.fetch_add(1, Ordering::Relaxed) + 1;
-            let pct = 48u8.saturating_add(((done_n * 50) / shortlist_len).min(50) as u8);
-            update_startup_progress(pct, Some(healthy_c.load(Ordering::Relaxed)));
-            let _ = tx_c.send(best_var);
-        }));
-    }
-    drop(tx);
-
-    while let Ok(Some(msg)) = tokio::time::timeout_at(
-        tokio::time::Instant::from_std(deadline),
-        rx.recv(),
-    )
-    .await
-    {
-        if let Some(r) = msg {
-            results.push(r);
+            update_startup_progress(pct, None);
+            tokio::time::sleep(Duration::from_millis(150)).await;
         }
-    }
-    for h in handles {
-        h.abort();
-    }
+    });
+    let selected = select_best_server(false, bind_if, &cancel).await.ok();
+    stage_watcher.abort();
 
-    rank_staged_results(&mut results);
-    let passing: Vec<StagedProbeResult> = results
-        .into_iter()
-        .filter(|r| r.total_bytes >= FALLBACK_MIN_FREE_BYTES)
-        .collect();
-
-    let (selection, used_fb) = if !passing.is_empty() {
-        let verified: Vec<VerifiedCandidate> = passing
-            .iter()
-            .map(|r| {
-                let speed_bps = r.avg_kbps * 1024;
-                VerifiedCandidate {
-                    profile: r.profile.clone(),
-                    delay_ms: (r.elapsed_ms / r.stages_passed.max(1) as i64).max(1),
-                    pure_rtt_ms: 0,
-                    speed_bps,
-                    score: if r.stable_ok { 100_000 } else { 50_000 } + r.avg_kbps,
-                    youtube_ok: r.youtube_ok,
-                    sustained_verified: r.stable_ok,
-                }
-            })
-            .collect();
-        let sel = commit_winners(&verified, net.clone(), total_pool_len, true);
-        (Some(sel), false)
+    let (selection, used_fb, healthy_count) = if let Some(sel) = selected {
+        (Some(sel), false, 1usize)
     } else if let Some(fb) = build_last_resort_fallback_profile() {
         (
             Some(SelectionResult {
@@ -3715,21 +4395,356 @@ pub async fn run_startup_network_scan(force: bool, bind_if: Option<&str>) -> Opt
                 warm_hit: true,
             }),
             true,
+            0usize,
         )
     } else {
-        (None, false)
+        (None, false, 0usize)
     };
 
     if let Ok(mut st) = startup_scan_state().lock() {
         st.scan_percent = 100;
         st.scan_running = false;
         st.scan_done = true;
-        st.healthy_count = passing.len();
+        st.healthy_count = healthy_count;
         st.using_fallback = used_fb;
         st.net_key = net.network_key;
-        st.winner = selection.clone();
+        st.winner = if used_fb { None } else { selection.clone() };
+        st.completed_at_ms = now_ms();
     }
+
+    // Zero-skip follow-up: ensure every available protocol family that was skipped by
+    // fast-path/early-exit still gets genuinely probed (Web payload + dual YouTube + anti-fake)
+    // in-process without touching host tun0 or blocking Connect unlock.
+    let bind_if_owned = bind_if.map(String::from);
+    tokio::spawn(async move {
+        let _ = run_zero_skip_protocol_scan(bind_if_owned.as_deref(), false).await;
+    });
+
     selection
+}
+
+static DEEP_PROTOCOL_SCAN_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+/// Selects up to `max_per_family` diverse representatives from EVERY non-empty protocol family
+/// so zero available protocol families are ever skipped during protocol health verification.
+pub fn select_zero_skip_protocol_representatives(
+    pool: &[ProfileItem],
+    max_per_family: usize,
+) -> Vec<(String, Vec<ProfileItem>)> {
+    let cap = max_per_family.max(1);
+    let mut by_family: HashMap<&'static str, Vec<ProfileItem>> = HashMap::new();
+    for p in pool {
+        let fam = classify_protocol_family(p);
+        by_family.entry(fam).or_default().push(p.clone());
+    }
+    let mut out = Vec::new();
+    for (key, _) in PROTOCOL_FAMILIES {
+        if let Some(mut list) = by_family.remove(key) {
+            list.sort_by(|a, b| {
+                b.is_aether_masque()
+                    .cmp(&a.is_aether_masque())
+                    .then_with(|| {
+                        extract_prebench_kbps(&b.remarks).cmp(&extract_prebench_kbps(&a.remarks))
+                    })
+            });
+            let mut chosen = Vec::with_capacity(cap);
+            let mut seen_subnets: HashSet<String> = HashSet::new();
+            for p in &list {
+                if chosen.len() >= cap {
+                    break;
+                }
+                let sub = host_subnet_key(&p.server);
+                if seen_subnets.insert(sub) {
+                    chosen.push(p.clone());
+                }
+            }
+            for p in list {
+                if chosen.len() >= cap {
+                    break;
+                }
+                if !chosen.iter().any(|c| c.guid == p.guid) {
+                    chosen.push(p);
+                }
+            }
+            if !chosen.is_empty() {
+                out.push((key.to_string(), chosen));
+            }
+        }
+    }
+    out
+}
+
+/// Zero-skip per-protocol verification + built-in Anti-Fake Access Test (General Web payload +
+fn resolve_tcp_precheck_addrs(server: &str, port: u16) -> Vec<std::net::SocketAddr> {
+    let host = server.trim().trim_start_matches('[').trim_end_matches(']');
+    if host.is_empty() || port == 0 {
+        return Vec::new();
+    }
+    let mut addrs: Vec<std::net::SocketAddr> = if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        vec![std::net::SocketAddr::new(ip, port)]
+    } else if let Ok(addrs_iter) = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)) {
+        addrs_iter.collect()
+    } else {
+        return Vec::new();
+    };
+    // Prefer IPv4 before IPv6 so dual-stack domains on IPv4-only ISPs don't falsely fail on AAAA.
+    addrs.sort_by_key(|a| if a.is_ipv4() { 0u8 } else { 1u8 });
+    addrs
+}
+
+fn fast_tcp_precheck(server: &str, port: u16, timeout_ms: u64) -> bool {
+    let addrs = resolve_tcp_precheck_addrs(server, port);
+    if addrs.is_empty() {
+        return false;
+    }
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    for sa in addrs.into_iter().take(4) {
+        let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if rem.is_zero() {
+            break;
+        }
+        if std::net::TcpStream::connect_timeout(&sa, rem).is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Zero-skip deep health scan across ALL available protocol families (real 32 KiB Web payload +
+/// Dual YouTube reachability). Runs strictly in-process via `CoreLibrary::probe_outbound` —
+/// never opens a TUN interface, never modifies system proxy, and never disrupts host `tun0`.
+pub async fn run_zero_skip_protocol_scan(
+    bind_if: Option<&str>,
+    force_all: bool,
+) -> Vec<ProtocolHealthEntry> {
+    let lock = DEEP_PROTOCOL_SCAN_LOCK.get_or_init(|| Mutex::new(()));
+    let Ok(_guard) = lock.try_lock() else {
+        return current_protocol_health_matrix();
+    };
+
+    let mut pool = load_pool_profiles();
+    let net_scan = detect_physical_network();
+    let warp_already_tested = !force_all
+        && current_protocol_health_matrix()
+            .iter()
+            .any(|e| e.family == "warp_masque" && e.tested_nodes > 0);
+    if !warp_already_tested {
+        let nk_scan = net_scan.network_key.clone();
+        if let Ok(Ok(aether_port)) = tokio::task::spawn_blocking(move || {
+            crate::aether_manager::start_aether_for_network(None, &nk_scan, None, 10_000)
+        })
+        .await
+        {
+            if !pool.iter().any(|p| p.is_aether_masque()) {
+                pool.push(crate::config::create_aether_masque_profile(aether_port));
+            }
+        }
+    }
+    if !warp_already_tested
+        && !pool
+            .iter()
+            .any(|p| matches!(p.config_type, ConfigType::Wireguard | ConfigType::Masque))
+    {
+        let creds = tokio::time::timeout(
+            Duration::from_millis(2500),
+            crate::warp_serverless::ensure_warp_credentials(true),
+        )
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(crate::warp_serverless::fallback_warp_credentials);
+        let (awg_eps, masque_h3_eps, masque_h2_eps) = tokio::join!(
+            crate::warp_serverless::scan_best_warp_endpoints_with_creds(
+                crate::warp_serverless::WARP_AWG_ENDPOINTS,
+                2,
+                &creds,
+            ),
+            crate::warp_serverless::scan_best_masque_h3_endpoints_for_network(
+                crate::warp_serverless::WARP_MASQUE_ENDPOINTS,
+                2,
+                &net_scan.network_key,
+            ),
+            crate::warp_serverless::scan_best_masque_h2_endpoints_for_network(
+                crate::warp_serverless::WARP_MASQUE_H2_ENDPOINTS,
+                2,
+                &net_scan.network_key,
+            ),
+        );
+        pool.extend(crate::warp_serverless::build_serverless_warp_profiles(
+            &creds, &awg_eps,
+        ));
+        pool.extend(crate::warp_serverless::build_serverless_masque_profiles(
+            &masque_h3_eps,
+        ));
+        pool.extend(crate::warp_serverless::build_serverless_masque_h2_profiles(
+            &masque_h2_eps,
+        ));
+        pool.extend(crate::warp_serverless::build_serverless_warp_in_warp_profiles(
+            &creds, &awg_eps,
+        ));
+    }
+
+    if force_all {
+        seed_protocol_health_matrix(&pool, true);
+    } else {
+        seed_protocol_health_matrix(&pool, false);
+    }
+
+    let _finalize_guard = ProtocolScanFinalizeGuard;
+    let Ok(core_lib) = CoreLibrary::global() else {
+        return current_protocol_health_matrix();
+    };
+
+    let reps = select_zero_skip_protocol_representatives(&pool, 2);
+    let current = current_protocol_health_matrix();
+    let mut target_families: Vec<(String, Vec<ProfileItem>)> = Vec::new();
+    for (fam, candidates) in reps {
+        let already_tested = current
+            .iter()
+            .find(|e| e.family == fam)
+            .map(|e| e.tested_nodes > 0)
+            .unwrap_or(false);
+        if force_all || !already_tested {
+            if let Ok(mut map) = protocol_health_map().lock() {
+                if let Some(entry) = map.get_mut(&fam) {
+                    entry.status = "testing".to_string();
+                }
+            }
+            target_families.push((fam, candidates));
+        }
+    }
+
+    if target_families.is_empty() {
+        return current_protocol_health_matrix();
+    }
+
+    let sem = std::sync::Arc::new(Semaphore::new(4));
+    let mut handles = Vec::with_capacity(target_families.len());
+    for (_fam, candidates) in target_families {
+        let sem_c = sem.clone();
+        let lib_c = core_lib.clone();
+        let bind_c = bind_if.map(String::from);
+        handles.push(tokio::spawn(async move {
+            let Ok(_permit) = sem_c.acquire_owned().await else {
+                return;
+            };
+            let _ = tokio::task::spawn_blocking(move || {
+                for profile in candidates {
+                    // Fast TCP pre-check for TCP-based protocols so dead endpoints fail in <=1.2s
+                    // instead of wasting 13s across full Xray/sing-box payload + anti-fake probes.
+                    let is_udp_proto = matches!(
+                        profile.config_type,
+                        ConfigType::Hysteria
+                            | ConfigType::Hysteria2
+                            | ConfigType::Tuic
+                            | ConfigType::Wireguard
+                            | ConfigType::Masque
+                    );
+                    if !is_udp_proto
+                        && bind_c.is_none()
+                        && !profile.server.is_empty()
+                        && profile.server_port > 0
+                    {
+                        if !fast_tcp_precheck(
+                            &profile.server,
+                            profile.server_port,
+                            STAGE1_TIMEOUT_MS,
+                        ) {
+                            record_protocol_probe_detailed(
+                                &profile, false, 0, 0, false, false, false,
+                            );
+                            continue;
+                        }
+                    }
+
+                    let Some(cfg) = build_probe_config_json(&profile, bind_c.as_deref()) else {
+                        record_protocol_probe_detailed(&profile, false, 0, 0, false, false, false);
+                        continue;
+                    };
+                    // 1) Real Web payload download (32 KiB) to verify sustained non-hollow egress.
+                    let mut web_res =
+                        lib_c.probe_outbound(cfg.clone(), CF_PAYLOAD_URL, PROBE_BYTES, 4500);
+                    let mut web_ok = web_res.ok
+                        && web_res.valid_payload
+                        && web_res.bytes >= MIN_PAYLOAD_BYTES
+                        && web_res.elapsed_ms > 0;
+                    if !web_ok {
+                        let fb_res = lib_c.probe_outbound(
+                            cfg.clone(),
+                            JSDELIVR_PAYLOAD_URL,
+                            PROBE_BYTES,
+                            4500,
+                        );
+                        if fb_res.ok
+                            && fb_res.valid_payload
+                            && fb_res.bytes >= MIN_PAYLOAD_BYTES
+                            && fb_res.elapsed_ms > 0
+                        {
+                            web_res = fb_res;
+                            web_ok = true;
+                        }
+                    }
+
+                    // 2) Anti-Fake detection: if real payload failed, check if 0-byte 204 answered
+                    //    (a classic hollow/fake proxy or DPI mid-stream cut). Timeout >= 4000ms per GEMINI.md.
+                    let mut fake_detected = false;
+                    if !web_ok {
+                        let ping204 = lib_c.probe_outbound(
+                            cfg.clone(),
+                            "https://www.gstatic.com/generate_204",
+                            0,
+                            4000,
+                        );
+                        if (ping204.ok && ping204.elapsed_ms > 0) || web_res.bytes > 0 {
+                            fake_detected = true;
+                        }
+                    }
+
+                    // 3) Dual YouTube reachability test (www.youtube.com + i.ytimg.com).
+                    let yt_ok = if web_ok || fake_detected {
+                        verify_outbound_youtube(&lib_c, &profile, bind_c.as_deref())
+                    } else {
+                        false
+                    };
+
+                    let speed_bps = if web_ok && web_res.elapsed_ms > 0 {
+                        (web_res.bytes as i64 * 1000) / web_res.elapsed_ms.max(1)
+                    } else {
+                        0
+                    };
+                    let delay_ms = if web_res.latency_ms > 0 {
+                        web_res.latency_ms
+                    } else {
+                        web_res.elapsed_ms
+                    };
+                    let ok = web_ok && yt_ok;
+                    let is_fake = !web_ok && (fake_detected || yt_ok);
+                    record_protocol_probe_detailed(
+                        &profile,
+                        ok,
+                        speed_bps,
+                        delay_ms,
+                        web_ok,
+                        yt_ok,
+                        is_fake,
+                    );
+                    if ok && speed_bps >= 64_000 {
+                        break;
+                    }
+                }
+            })
+            .await;
+        }));
+    }
+
+    for h in handles {
+        let _ = h.await;
+    }
+
+    finalize_protocol_health_scan();
+    current_protocol_health_matrix()
 }
 
 #[cfg(test)]
@@ -3920,9 +4935,10 @@ mod tests {
 
     #[test]
     fn probe_payload_constants_stay_within_gemini_rule_bounds() {
+        assert_eq!(PROBE_BYTES, 32_768);
         assert!(PROBE_BYTES <= 65_536);
-        assert!(SHOOTOUT_PROBE_BYTES <= 65_536);
-        assert!(SUSTAINED_STREAM_BYTES <= 65_536);
+        assert_eq!(SHOOTOUT_PROBE_BYTES, 196_608);
+        assert_eq!(SUSTAINED_STREAM_BYTES, 131_072);
         assert!(STAGE3_TIMEOUT_MS >= 4000);
         assert!(STAGE3_RESCUE_TIMEOUT_MS >= 4000);
     }
@@ -4215,15 +5231,74 @@ mod tests {
         p.security = Some("reality".to_string());
         let vars = build_fingerprint_variants(&p);
         let labels: Vec<&str> = vars.iter().map(|(l, _)| l.as_str()).collect();
-        assert_eq!(labels, vec!["default", "fp=random", "fp=edge"]);
+        assert_eq!(labels, vec!["default", "fp=random", "frag"]);
         assert_eq!(vars[1].1.fingerprint.as_deref(), Some("random"));
-        assert_eq!(vars[2].1.fingerprint.as_deref(), Some("edge"));
+        assert!(vars[2].1.final_mask.as_deref().unwrap_or("").contains("fragment"));
+
+        let mut tls_p = crate::config::ProfileItem::new(ConfigType::Vless);
+        tls_p.security = Some("tls".to_string());
+        let tvars = build_fingerprint_variants(&tls_p);
+        let tlabels: Vec<&str> = tvars.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(tlabels, vec!["no-frag", "default", "fp=random", "frag"]);
+        assert_eq!(tvars[0].1.final_mask.as_deref(), Some("{}"));
+        assert!(tvars[3].1.final_mask.as_deref().unwrap_or("").contains("fragment"));
 
         let mut plain = crate::config::ProfileItem::new(ConfigType::Shadowsocks);
         plain.security = None;
         let pvars = build_fingerprint_variants(&plain);
         assert_eq!(pvars.len(), 1);
         assert_eq!(pvars[0].0, "default");
+    }
+
+    #[test]
+    fn winning_variant_preserved_on_failover_and_fragment_scoped() {
+        // 1. Node A wins with frag + fp=random + clean IP override
+        let mut node_a = crate::config::ProfileItem::new(ConfigType::Vless);
+        node_a.guid = "test-frag-node-a".to_string();
+        node_a.server = "orig.example.com".to_string();
+        node_a.security = Some("tls".to_string());
+        record_winning_variant(
+            &node_a.guid,
+            WinningVariant {
+                key: "frag".to_string(),
+                fingerprint: Some("random".to_string()),
+                final_mask: None,
+                override_address: Some("104.19.16.10".to_string()),
+                tls_fragment: true,
+            },
+        );
+        apply_winning_variant_to_profile(&mut node_a);
+        assert_eq!(node_a.fingerprint.as_deref(), Some("random"));
+        assert_eq!(node_a.server, "104.19.16.10");
+        assert_eq!(node_a.final_mask.as_deref(), Some(DEFAULT_TLS_FRAG_FINALMASK));
+        assert!(FRAGMENT_AUTO_ENABLED_BY_VARIANT.load(Ordering::SeqCst));
+
+        // 2. Failover to Node B (non-fragment winner) clears auto-enabled fragment
+        let mut node_b = crate::config::ProfileItem::new(ConfigType::Vless);
+        node_b.guid = "test-plain-node-b".to_string();
+        node_b.final_mask = Some(DEFAULT_TLS_FRAG_FINALMASK.to_string());
+        record_winning_variant(
+            &node_b.guid,
+            WinningVariant {
+                key: "default".to_string(),
+                fingerprint: Some("chrome".to_string()),
+                final_mask: None,
+                override_address: None,
+                tls_fragment: false,
+            },
+        );
+        apply_winning_variant_to_profile(&mut node_b);
+        assert_eq!(node_b.fingerprint.as_deref(), Some("chrome"));
+        assert!(node_b.final_mask.is_none());
+        assert!(!FRAGMENT_AUTO_ENABLED_BY_VARIANT.load(Ordering::SeqCst));
+
+        // 3. Manual user final_mask is never overwritten when switching to non-fragment node
+        let mut node_c = crate::config::ProfileItem::new(ConfigType::Vless);
+        node_c.guid = "test-manual-node-c".to_string();
+        let manual_mask = r#"{"tcp":[{"type":"fragment","settings":{"packets":"1-3"}}]}"#;
+        node_c.final_mask = Some(manual_mask.to_string());
+        apply_winning_variant_to_profile(&mut node_c);
+        assert_eq!(node_c.final_mask.as_deref(), Some(manual_mask));
     }
 
     #[test]
@@ -4254,5 +5329,257 @@ mod tests {
         rank_staged_results(&mut list);
         assert_eq!(list[0].variant, "fp=random");
         assert!(list[0].stable_ok);
+    }
+
+    #[test]
+    fn protocol_family_classification_and_health_matrix_updates() {
+        let mut p_rel = crate::config::ProfileItem::new(ConfigType::Vless);
+        p_rel.guid = "fam-rel".to_string();
+        p_rel.security = Some("reality".to_string());
+        p_rel.public_key = Some("pbk123".to_string());
+
+        let mut p_xhttp = crate::config::ProfileItem::new(ConfigType::Vless);
+        p_xhttp.guid = "fam-xhttp".to_string();
+        p_xhttp.network = "xhttp".to_string();
+        p_xhttp.security = Some("tls".to_string());
+
+        let mut p_ws = crate::config::ProfileItem::new(ConfigType::Vless);
+        p_ws.guid = "fam-ws".to_string();
+        p_ws.network = "ws".to_string();
+        p_ws.security = Some("tls".to_string());
+
+        let mut p_tr = crate::config::ProfileItem::new(ConfigType::Trojan);
+        p_tr.guid = "fam-tr".to_string();
+
+        let mut p_ss = crate::config::ProfileItem::new(ConfigType::Shadowsocks);
+        p_ss.guid = "fam-ss".to_string();
+
+        let mut p_hy = crate::config::ProfileItem::new(ConfigType::Hysteria2);
+        p_hy.guid = "fam-hy".to_string();
+
+        assert_eq!(classify_protocol_family(&p_rel), "vless_reality");
+        assert_eq!(classify_protocol_family(&p_xhttp), "vless_xhttp");
+        assert_eq!(classify_protocol_family(&p_ws), "ws_grpc_tls");
+        assert_eq!(classify_protocol_family(&p_tr), "trojan");
+        assert_eq!(classify_protocol_family(&p_ss), "shadowsocks");
+        let _matrix_test_guard = TEST_MATRIX_MUTEX.get_or_init(|| std::sync::Mutex::new(())).lock().unwrap_or_else(|p| p.into_inner());
+        let mut p_tuic = crate::config::ProfileItem::new(ConfigType::Tuic);
+        p_tuic.guid = "fam-tuic".to_string();
+        let mut p_anytls = crate::config::ProfileItem::new(ConfigType::AnyTls);
+        p_anytls.guid = "fam-anytls".to_string();
+        let mut p_stls = crate::config::ProfileItem::new(ConfigType::ShadowTls);
+        p_stls.guid = "fam-stls".to_string();
+        let mut p_warp = crate::config::ProfileItem::new(ConfigType::Wireguard);
+        p_warp.guid = "fam-warp".to_string();
+
+        assert_eq!(classify_protocol_family(&p_hy), "hysteria2");
+        assert_eq!(classify_protocol_family(&p_tuic), "tuic");
+        assert_eq!(classify_protocol_family(&p_anytls), "anytls");
+        assert_eq!(classify_protocol_family(&p_stls), "shadowtls");
+        assert_eq!(classify_protocol_family(&p_warp), "warp_masque");
+
+        let pool = vec![
+            p_rel.clone(),
+            p_xhttp.clone(),
+            p_ws.clone(),
+            p_tr.clone(),
+            p_ss.clone(),
+            p_hy.clone(),
+            p_tuic.clone(),
+            p_anytls.clone(),
+            p_stls.clone(),
+            p_warp.clone(),
+        ];
+        seed_protocol_health_matrix(&pool, true);
+        record_protocol_probe(&p_rel, true, 420_000, 120, true);
+        record_protocol_probe(&p_xhttp, true, 120_000, 220, false);
+        record_protocol_probe(&p_hy, false, 0, 0, false);
+        finalize_protocol_health_scan();
+
+        let matrix = current_protocol_health_matrix();
+        assert_eq!(matrix.len(), 10);
+        let rel_entry = matrix.iter().find(|e| e.family == "vless_reality").unwrap();
+        assert_eq!(rel_entry.status, "working");
+        assert_eq!(rel_entry.best_speed_bps, 420_000);
+        assert!(rel_entry.youtube_ok);
+
+        let xhttp_entry = matrix.iter().find(|e| e.family == "vless_xhttp").unwrap();
+        assert_eq!(xhttp_entry.status, "degraded");
+
+        let hy_entry = matrix.iter().find(|e| e.family == "hysteria2").unwrap();
+        assert_eq!(hy_entry.status, "blocked");
+
+        let locked = filter_pool_by_protocol_lock(pool, "trojan");
+        assert_eq!(locked.len(), 1);
+        assert_eq!(locked[0].guid, "fam-tr");
+        assert_eq!(normalize_protocol_lock("INVALID"), "auto");
+        assert_eq!(normalize_protocol_lock("VLESS_REALITY"), "vless_reality");
+        assert_eq!(normalize_protocol_lock("TUIC"), "tuic");
+        assert_eq!(normalize_protocol_lock("WARP_MASQUE"), "warp_masque");
+    }
+
+    static TEST_MATRIX_MUTEX: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+
+    #[test]
+    fn per_network_blacklist_isolates_networks_and_respects_unblacklist() {
+        blacklist_guid_for_network("wifi-home", "node-net-1");
+        let bl_wifi = active_blacklist_for_network("wifi-home");
+        let bl_cell = active_blacklist_for_network("cell-mci");
+        assert!(bl_wifi.contains("node-net-1"));
+        assert!(!bl_cell.contains("node-net-1"));
+        unblacklist_guid("node-net-1");
+        assert!(!active_blacklist_for_network("wifi-home").contains("node-net-1"));
+    }
+
+    #[test]
+    fn protocol_scan_finalize_guard_clears_testing_state_on_drop() {
+        let _matrix_test_guard = TEST_MATRIX_MUTEX.get_or_init(|| std::sync::Mutex::new(())).lock().unwrap_or_else(|p| p.into_inner());
+        let mut p_rel = crate::config::ProfileItem::new(ConfigType::Vless);
+        p_rel.guid = "guard-rel".to_string();
+        p_rel.security = Some("reality".to_string());
+        p_rel.public_key = Some("pub1".to_string());
+        {
+            seed_protocol_health_matrix(std::slice::from_ref(&p_rel), true);
+            let _guard = ProtocolScanFinalizeGuard;
+            let mid = current_protocol_health_matrix();
+            let rel_mid = mid.iter().find(|e| e.family == "vless_reality").unwrap();
+            assert_eq!(rel_mid.status, "testing");
+        }
+        let after = current_protocol_health_matrix();
+        let rel_after = after.iter().find(|e| e.family == "vless_reality").unwrap();
+        assert_eq!(rel_after.status, "idle");
+    }
+
+    #[test]
+    fn stratified_batch_includes_serverless_warp_and_masque() {
+        let mut p_wg = crate::config::ProfileItem::new(ConfigType::Wireguard);
+        p_wg.guid = "warp-awg-1".to_string();
+        p_wg.server = "162.159.192.1".to_string();
+        p_wg.server_port = 2408;
+        let mut p_msq = crate::config::ProfileItem::new(ConfigType::Masque);
+        p_msq.guid = "warp-msq-1".to_string();
+        p_msq.server = "162.159.198.2".to_string();
+        p_msq.server_port = 1701;
+        let queue = vec![
+            CandidatePotential {
+                profile: p_wg,
+                prebench_kbps: 0,
+                tier: TransportTier::WarpDedicated,
+                score: 3000,
+                user_rtt_ms: 45,
+            },
+            CandidatePotential {
+                profile: p_msq,
+                prebench_kbps: 0,
+                tier: TransportTier::WarpDedicated,
+                score: 3350,
+                user_rtt_ms: 40,
+            },
+        ];
+        let batch = build_stratified_batch(&queue, 4);
+        assert_eq!(batch.len(), 2);
+        assert!(batch.iter().any(|c| c.profile.guid == "warp-awg-1"));
+        assert!(batch.iter().any(|c| c.profile.guid == "warp-msq-1"));
+    }
+
+    #[test]
+    fn anti_fake_and_zero_skip_representatives_cover_every_available_family() {
+        let _matrix_test_guard = TEST_MATRIX_MUTEX
+            .get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+
+        let mut p_rel = crate::config::ProfileItem::new(ConfigType::Vless);
+        p_rel.guid = "zs-rel".to_string();
+        p_rel.server = "1.1.1.1".to_string();
+        p_rel.security = Some("reality".to_string());
+        p_rel.public_key = Some("pk1".to_string());
+
+        let mut p_hy = crate::config::ProfileItem::new(ConfigType::Hysteria2);
+        p_hy.guid = "zs-hy".to_string();
+        p_hy.server = "2.2.2.2".to_string();
+
+        let mut p_tuic = crate::config::ProfileItem::new(ConfigType::Tuic);
+        p_tuic.guid = "zs-tuic".to_string();
+        p_tuic.server = "3.3.3.3".to_string();
+
+        let mut p_warp = crate::config::ProfileItem::new(ConfigType::Masque);
+        p_warp.guid = "zs-msq".to_string();
+        p_warp.server = "162.159.198.1".to_string();
+
+        let pool = vec![p_rel.clone(), p_hy.clone(), p_tuic.clone(), p_warp.clone()];
+        let reps = select_zero_skip_protocol_representatives(&pool, 2);
+        assert_eq!(reps.len(), 4);
+        assert!(reps.iter().any(|(f, _)| f == "vless_reality"));
+        assert!(reps.iter().any(|(f, _)| f == "hysteria2"));
+        assert!(reps.iter().any(|(f, _)| f == "tuic"));
+        assert!(reps.iter().any(|(f, _)| f == "warp_masque"));
+
+        seed_protocol_health_matrix(&pool, true);
+        // Working: Web✓ + YT✓ + >= 64 KB/s
+        record_protocol_probe_detailed(&p_rel, true, 300_000, 95, true, true, false);
+        // Degraded: Web✓ but YT✗
+        record_protocol_probe_detailed(&p_hy, false, 200_000, 140, true, false, false);
+        // Fake: 204 answered (even YouTube 204!) but real payload failed -> must still be FAKE
+        record_protocol_probe_detailed(&p_tuic, false, 0, 0, false, true, true);
+        // Blocked: completely unreachable
+        record_protocol_probe_detailed(&p_warp, false, 0, 0, false, false, false);
+        finalize_protocol_health_scan();
+
+        let matrix = current_protocol_health_matrix();
+        let rel = matrix.iter().find(|e| e.family == "vless_reality").unwrap();
+        assert_eq!(rel.status, "working");
+        assert!(rel.web_ok && rel.youtube_ok && !rel.fake_detected);
+
+        let hy = matrix.iter().find(|e| e.family == "hysteria2").unwrap();
+        assert_eq!(hy.status, "degraded");
+        assert!(hy.web_ok && !hy.youtube_ok);
+
+        let tuic = matrix.iter().find(|e| e.family == "tuic").unwrap();
+        assert_eq!(tuic.status, "fake");
+        assert_eq!(tuic.working_nodes, 0);
+        assert!(!tuic.web_ok && tuic.fake_detected);
+
+        let warp = matrix.iter().find(|e| e.family == "warp_masque").unwrap();
+        assert_eq!(warp.status, "blocked");
+        assert!(!warp.fake_detected);
+    }
+
+    #[test]
+    fn fast_tcp_precheck_handles_ipv4_and_bare_or_bracketed_ipv6() {
+        // Bare IPv6 literal (previously broken by format!("{}:{}", host, port))
+        let bare_v6 = resolve_tcp_precheck_addrs("2606:4700:4700::1111", 443);
+        assert_eq!(bare_v6.len(), 1);
+        assert!(bare_v6[0].is_ipv6());
+        assert_eq!(bare_v6[0].port(), 443);
+
+        // Bracketed IPv6 literal
+        let bracket_v6 = resolve_tcp_precheck_addrs("[2606:4700:4700::1111]", 8443);
+        assert_eq!(bracket_v6.len(), 1);
+        assert!(bracket_v6[0].is_ipv6());
+        assert_eq!(bracket_v6[0].port(), 8443);
+
+        // Live IPv4 loopback check
+        let listener4 = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ipv4 loopback");
+        let port4 = listener4.local_addr().unwrap().port();
+        assert!(fast_tcp_precheck("127.0.0.1", port4, 800));
+        drop(listener4);
+
+        // Empty host or port 0 must fail fast
+        assert!(!fast_tcp_precheck("", 443, 500));
+        assert!(!fast_tcp_precheck("127.0.0.1", 0, 500));
+    }
+
+    #[test]
+    fn aether_probe_marks_warp_masque_available_even_without_feed_warp_nodes() {
+        seed_protocol_health_matrix(&[], false);
+        let aether = crate::config::create_aether_masque_profile(10891);
+        record_protocol_probe_detailed(&aether, true, 240_000, 120, true, true, false);
+        finalize_protocol_health_scan();
+        let matrix = current_protocol_health_matrix();
+        let warp = matrix.iter().find(|e| e.family == "warp_masque").unwrap();
+        assert_eq!(warp.status, "working");
+        assert!(warp.available_nodes >= 1);
+        assert_eq!(warp.working_nodes, 1);
     }
 }

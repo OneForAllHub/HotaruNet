@@ -169,14 +169,17 @@ impl CoreLibrary {
     pub fn global() -> Result<Arc<CoreLibrary>, String> {
         GLOBAL_CORE
             .get_or_init(|| {
+                let mut last_load_err: Option<String> = None;
                 for cand in candidate_dll_paths() {
                     if cand.exists() {
-                        if let Ok(loaded) = Self::load_from(&cand) {
-                            return Ok(Arc::new(loaded));
+                        match Self::load_from(&cand) {
+                            Ok(loaded) => return Ok(Arc::new(loaded)),
+                            Err(e) => last_load_err = Some(e),
                         }
                     }
                 }
-                Err(format!("{CORE_LIB_NAME} not found next to executable"))
+                Err(last_load_err
+                    .unwrap_or_else(|| format!("{CORE_LIB_NAME} not found next to executable")))
             })
             .clone()
     }

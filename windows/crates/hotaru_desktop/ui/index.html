@@ -161,6 +161,21 @@
         <button class="mode-chip" id="modeTun" type="button">TUN Mode</button>
       </div>
 
+      <!-- Sleek Compact Protocol Summary Bar (opens full Protocol Hub modal) -->
+      <div class="proto-summary-bar" id="protoSummaryBar" role="button" tabindex="0">
+        <div class="proto-summary-left">
+          <span class="proto-dot idle" id="protoSummaryDot"></span>
+          <div class="proto-summary-text">
+            <div class="proto-summary-title" id="protoSummaryTitle">PROTOCOLS</div>
+            <div class="proto-summary-sub" id="protoSummarySub">Tap to inspect 10 protocols</div>
+          </div>
+        </div>
+        <div class="proto-summary-right">
+          <button class="proto-auto-btn active" id="protoAutoBtn" type="button">AUTO</button>
+          <span class="proto-chevron" dir="ltr" aria-hidden="true">›</span>
+        </div>
+      </div>
+
       <div class="smart-card" id="smartCard">
         <div class="smart-card-top">
           <div class="autopilot-tag">
@@ -255,19 +270,44 @@
     </div>
   </div>
 
-  <!-- First Connect Dialog -->
+  <!-- Friendly 3rd-Connect GitHub Star Support Dialog -->
   <div class="modal-backdrop hidden" id="firstConnectModal">
-    <div class="modal-card modal-mint">
+    <div class="modal-card modal-star-support">
       <div class="modal-header-row">
-        <span class="badge-pill-mint" id="firstConnBadge">✨ FIRST CONNECTION</span>
+        <span class="badge-pill-amber" id="firstConnBadge">💛 FREE WAY TO SUPPORT US</span>
         <button class="pill-btn mini-lang" id="firstConnLangToggle" type="button" dir="ltr">FA / EN</button>
       </div>
-      <div class="modal-title center" id="firstConnTitle">Welcome to HotaruNet!</div>
+      <div class="modal-title center" id="firstConnTitle">Glad HotaruNet is working for you!</div>
       <p class="modal-body" id="firstConnBody"></p>
+
+      <!-- Visual GitHub Star Mini-Tutorial -->
+      <div class="gh-star-guide">
+        <div class="gh-star-guide-title" id="firstConnGuideTitle">📌 How to Star on GitHub (10 seconds)</div>
+        <div class="gh-mock-window" dir="ltr">
+          <div class="gh-mock-bar">
+            <span class="gh-dot red"></span>
+            <span class="gh-dot yellow"></span>
+            <span class="gh-dot green"></span>
+            <span class="gh-mock-url">github.com/OneForAllHub/HotaruNet</span>
+          </div>
+          <div class="gh-mock-repo-row">
+            <span class="gh-mock-repo-name">OneForAllHub / HotaruNet</span>
+            <span class="gh-mock-star-pill">⭐ Star <span class="gh-mock-hand">👆</span></span>
+          </div>
+        </div>
+        <ol class="gh-star-steps">
+          <li><span class="gh-step-num" id="firstConnStep1Num">1</span><span id="firstConnStep1Text"></span></li>
+          <li><span class="gh-step-num" id="firstConnStep2Num">2</span><span id="firstConnStep2Text"></span></li>
+          <li><span class="gh-step-num" id="firstConnStep3Num">3</span><span id="firstConnStep3Text"></span></li>
+        </ol>
+      </div>
+
       <button class="primary-btn amber-btn" id="firstConnStarBtn" type="button"></button>
-      <button class="outline-btn creator-outline-btn" id="firstConnCreatorBtn" type="button"></button>
-      <button class="outline-btn tg-btn" id="firstConnTgBtn" type="button"></button>
-      <button class="text-btn mint-text" id="firstConnCloseBtn" type="button"></button>
+      <div class="star-secondary-row">
+        <button class="outline-btn tg-btn" id="firstConnTgBtn" type="button"></button>
+        <button class="outline-btn creator-outline-btn" id="firstConnCreatorBtn" type="button"></button>
+      </div>
+      <button class="text-btn subtle-text" id="firstConnCloseBtn" type="button"></button>
     </div>
   </div>
 
@@ -347,6 +387,32 @@
       <div class="modal-footer-actions">
         <button class="text-btn" id="gamingCancelBtn" type="button" style="flex:0.38">Cancel</button>
         <button class="primary-btn amber-btn" id="gamingConfirmBtn" type="button" style="flex:0.62">Enable Gaming Mode</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Protocol Health & Anti-Fake Hub Modal -->
+  <div class="modal-backdrop hidden" id="protocolHubModal">
+    <div class="modal-card modal-cyan proto-hub-modal-card">
+      <div class="modal-header-row full-width">
+        <div>
+          <div class="modal-title" id="protoHubTitle">Protocol Health &amp; Anti-Fake Hub</div>
+          <div class="modal-ver" id="protoHubSub">Zero-skip Web + YouTube verification across all protocols</div>
+        </div>
+        <button class="proto-hub-close-btn" id="protoHubCloseBtn" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div class="proto-hub-toolbar">
+        <div class="proto-hub-modes">
+          <button class="proto-auto-btn active" id="protoHubAutoBtn" type="button">✓ AUTO</button>
+        </div>
+        <button class="proto-deep-scan-btn" id="btnDeepScanProtocols" type="button">🔍 Deep Scan</button>
+      </div>
+
+      <div class="proto-hub-list" id="protoHubList"></div>
+
+      <div class="proto-hub-legend" id="protoHubLegend">
+        Tap any protocol to lock/unlock • Web✓ = real payload • YT✓ = YouTube verified • FAKE = hollow 204
       </div>
     </div>
   </div>

@@ -1,14 +1,15 @@
-# Security Policy
+# Security & Transparency Policy — HotaruNet
 
-## Reporting a Vulnerability
+HotaruNet is 100% free, open-source anti-censorship software for Android, Windows, and Linux.
 
-If you discover a security or privacy issue in **HotaruNet**, please report it responsibly via:
+## What You Can Verify in This Repository
+- **Zero Backdoors / Zero Hidden Binaries**: This repository contains 100% readable source code (`Kotlin`, `Rust`, `Go`, `HTML/CSS/JS`) with no precompiled binaries, no obfuscated payloads, and no embedded private keys or servers.
+- **Minimal Permissions**:
+  - Android (`android/app/src/main/AndroidManifest.xml`): Only `INTERNET`, `BIND_VPN_SERVICE`, and `POST_NOTIFICATIONS`. No access to camera, microphone, contacts, SMS, location, or personal storage.
+  - Desktop (`desktop/crates/hotaru_desktop/capabilities/default.json`): Scoped Tauri commands only.
+- **No User Tracking / Zero Traffic Logging**: HotaruNet never logs browsing history, DNS queries, personal IPs, or user identities.
+- **Open-Source Engines**: Uses official upstream `Xray-core`, `sing-box`, `Aether` (Cloudflare MASQUE), and `ByeDPI` (`ciadpi`) binaries built cleanly from public sources.
+- **Windows SmartScreen Notice**: Because HotaruNet is free open-source software without a commercial EV code-signing certificate, Windows SmartScreen may display an "Unknown publisher" notice on first run. Always verify the `SHA-256` checksum published on the official GitHub Releases page (`https://github.com/OneForAllHub/HotaruNet/releases`).
 
-- **Telegram:** [@OneForAllHub](https://t.me/OneForAllHub)
-- **GitHub Issues (non-sensitive bug reports):** [OneForAllHub/HotaruNet/issues](https://github.com/OneForAllHub/HotaruNet/issues)
-
-## Security Architecture Notes
-
-- **Network Security Config:** Non-loopback cleartext HTTP is disabled (`network_security_config.xml`) and user-installed root CAs are not trusted by default.
-- **No Hardcoded Credentials in Public Source:** This public repository omits all subscription secrets, signing keystores, API tokens, and private endpoints. Official release APKs store build-time protected runtime configuration inside compiled native JNI memory (`libhotaruguard.so`) and are signed with APK Signature Scheme v2/v3.
-- **APK Integrity Verification:** Always download official APKs exclusively from [`OneForAllHub/HotaruNet/releases`](https://github.com/OneForAllHub/HotaruNet/releases/latest) or [@OneForAllHub](https://t.me/OneForAllHub) and verify SHA-256 hashes published in each release's notes.
+## Reporting a Security Vulnerability
+Please report security issues privately via `@OneForAllHubBot` on Telegram or GitHub Security Advisories before public disclosure.

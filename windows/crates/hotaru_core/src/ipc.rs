@@ -3,11 +3,16 @@
 //! to SYSTEM and the launching user.
 
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+use crate::smart_engine::ProtocolHealthEntry;
 use crate::storage::{SplitTunnelMode, TunnelMode};
 
 pub const SERVICE_PIPE_NAME: &str = r"\\.\pipe\HotaruNetServiceV1";
+/// IPC behaviour version reported by newer services. Old services omit the field (0),
+/// letting the desktop app notice a stale installed service and upgrade it via UAC.
+pub const SERVICE_PROTOCOL_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -28,6 +33,16 @@ pub enum IpcRequest {
         client_id: Option<String>,
         #[serde(default)]
         telemetry_seq: Option<u64>,
+        /// Verified Startup Scan winner from the desktop app, reused by the TUN service so
+        /// TUN does not have to re-run the full 60-75s selection after a completed scan.
+        #[serde(default)]
+        preferred_guid: Option<String>,
+        #[serde(default)]
+        preferred_delay_ms: Option<i64>,
+        #[serde(default)]
+        protocol_lock: Option<String>,
+        #[serde(default)]
+        emergency_mode: Option<bool>,
     },
     SwitchTun {
         token: String,
@@ -67,8 +82,6 @@ pub struct IpcStatusSnapshot {
     pub active_remark: String,
     #[serde(default)]
     pub active_method: String,
-    #[serde(default)]
-    pub active_country: String,
     pub network_summary_en: String,
     pub network_summary_fa: String,
     pub mtu: u16,
@@ -87,7 +100,11 @@ pub struct IpcStatusSnapshot {
     pub scan_done: bool,
     #[serde(default)]
     pub healthy_count: usize,
+    #[serde(default)]
+    pub protocol_health: Vec<ProtocolHealthEntry>,
     pub error_message: Option<String>,
+    #[serde(default)]
+    pub service_protocol: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -78,10 +78,44 @@ pub struct ProxyBackup {
     pub prev_enable: u32,
     pub prev_server: Option<String>,
     pub prev_override: Option<String>,
+    #[serde(default)]
+    pub prev_autoconfig_url: Option<String>,
+    #[serde(default)]
+    pub prev_gnome_mode: Option<String>,
+    #[serde(default)]
+    pub prev_gnome_http_host: Option<String>,
+    #[serde(default)]
+    pub prev_gnome_http_port: Option<String>,
+    #[serde(default)]
+    pub prev_gnome_https_host: Option<String>,
+    #[serde(default)]
+    pub prev_gnome_https_port: Option<String>,
+    #[serde(default)]
+    pub prev_gnome_ignore_hosts: Option<String>,
+    #[serde(default)]
+    pub prev_kde_proxy_type: Option<String>,
+    #[serde(default)]
+    pub prev_kde_http_proxy: Option<String>,
+    #[serde(default)]
+    pub prev_kde_https_proxy: Option<String>,
+    #[serde(default)]
+    pub prev_kde_noproxy: Option<String>,
+    /// Which desktop backends were actually modified by the current backup (Linux).
+    #[serde(default)]
+    pub gnome_applied: bool,
+    #[serde(default)]
+    pub kde_applied: bool,
+    /// True when the backup captured every GNOME/KDE field (new-format Linux backup).
+    #[serde(default)]
+    pub linux_exact_fields: bool,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_auto() -> String {
+    "auto".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,6 +123,8 @@ pub struct HotaruPersistedState {
     pub language: String,
     pub first_run_language_chosen: bool,
     pub first_connect_guide_shown: bool,
+    #[serde(default)]
+    pub successful_connect_count: u32,
     pub tunnel_mode: TunnelMode,
     #[serde(default)]
     pub direct_apps_enabled: bool,
@@ -100,6 +136,10 @@ pub struct HotaruPersistedState {
     pub security_notice_shown: bool,
     #[serde(default)]
     pub gaming_mode: bool,
+    #[serde(default)]
+    pub emergency_mode: bool,
+    #[serde(default = "default_auto")]
+    pub protocol_lock: String,
     #[serde(default)]
     pub last_winner_guid: String,
     #[serde(default = "default_true")]
@@ -141,6 +181,8 @@ pub struct HotaruPersistedState {
     pub masque_ipv6: Option<String>,
     pub evidence: HashMap<String, TunnelEvidence>,
     pub tier_stats: HashMap<String, TierNetworkStat>,
+    #[serde(default)]
+    pub aether_h2_by_network: HashMap<String, bool>,
     pub proxy_backup: ProxyBackup,
 }
 
@@ -165,12 +207,15 @@ impl Default for HotaruPersistedState {
             language: "en".to_string(),
             first_run_language_chosen: false,
             first_connect_guide_shown: false,
+            successful_connect_count: 0,
             tunnel_mode: TunnelMode::SystemProxy,
             direct_apps_enabled: false,
             direct_apps: Vec::new(),
             split_tunnel_mode: Some(SplitTunnelMode::Off),
             security_notice_shown: false,
             gaming_mode: false,
+            emergency_mode: false,
+            protocol_lock: "auto".to_string(),
             last_winner_guid: String::new(),
             close_to_tray: true,
             auto_install_tun_service: true,
@@ -198,6 +243,7 @@ impl Default for HotaruPersistedState {
             masque_ipv6: None,
             evidence: HashMap::new(),
             tier_stats: HashMap::new(),
+            aether_h2_by_network: HashMap::new(),
             proxy_backup: ProxyBackup::default(),
         }
     }
@@ -377,8 +423,13 @@ pub fn app_data_dir() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir);
     #[cfg(not(windows))]
     let base = std::env::var_os("XDG_DATA_HOME")
+        .filter(|s| !s.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|s| !s.is_empty())
+                .map(|h| PathBuf::from(h).join(".local").join("share"))
+        })
         .unwrap_or_else(std::env::temp_dir);
     let dir = base.join("HotaruNet");
     let _ = fs::create_dir_all(&dir);

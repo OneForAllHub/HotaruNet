@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -34,6 +35,9 @@ type HotaruManager struct {
 	mu           sync.Mutex
 	instance     *core.Instance
 	statsManager *corestats.Instance
+	sbCmd        *exec.Cmd
+	sbCfgPath    string
+	sbProxyAddr  string
 	assetDir     string
 	lastErr      string
 	running      bool
@@ -87,18 +91,83 @@ func (m *HotaruManager) InitEnv(assetDir string) error {
 	return nil
 }
 
-func (m *HotaruManager) startCoreLocked(configJSON string, baseUp uint64, baseDown uint64) error {
+func (m *HotaruManager) stopActiveCoresLocked() {
 	if m.instance != nil {
 		m.drainStatsLocked()
 		_ = m.instance.Close()
 		m.instance = nil
 		m.statsManager = nil
-		m.running = false
 	}
+	if m.sbCmd != nil && m.sbCmd.Process != nil {
+		_ = m.sbCmd.Process.Kill()
+		_, _ = m.sbCmd.Process.Wait()
+		m.sbCmd = nil
+	}
+	if m.sbCfgPath != "" {
+		_ = os.Remove(m.sbCfgPath)
+		m.sbCfgPath = ""
+	}
+	m.sbProxyAddr = ""
+	m.running = false
+}
+
+func (m *HotaruManager) startCoreLocked(configJSON string, baseUp uint64, baseDown uint64) error {
+	m.stopActiveCoresLocked()
 
 	m.totalUp = baseUp
 	m.totalDown = baseDown
 	m.lastErr = ""
+
+	if isSingboxConfig(configJSON) {
+		sbBin := findSingboxBinary(m.assetDir)
+		if sbBin == "" {
+			m.lastErr = "sing-box engine binary not available"
+			return errors.New(m.lastErr)
+		}
+		cleaned, proxyAddr, err := sanitizeSingboxConfig(configJSON)
+		if err != nil {
+			m.lastErr = err.Error()
+			return err
+		}
+		tf, err := os.CreateTemp("", "hotaru-sb-live-*.json")
+		if err != nil {
+			m.lastErr = fmt.Sprintf("sing-box temp config error: %v", err)
+			return errors.New(m.lastErr)
+		}
+		cfgPath := tf.Name()
+		if _, err := tf.Write(cleaned); err != nil {
+			_ = tf.Close()
+			_ = os.Remove(cfgPath)
+			m.lastErr = fmt.Sprintf("sing-box write config error: %v", err)
+			return errors.New(m.lastErr)
+		}
+		_ = tf.Close()
+
+		cmd := exec.Command(sbBin, "run", "-c", cfgPath)
+		cmd.Stdout = io.Discard
+		cmd.Stderr = io.Discard
+		hideSubprocessWindow(cmd)
+		if err := cmd.Start(); err != nil {
+			_ = os.Remove(cfgPath)
+			m.lastErr = fmt.Sprintf("sing-box start error: %v", err)
+			return errors.New(m.lastErr)
+		}
+		if proxyAddr != "" {
+			hostPort := strings.TrimPrefix(proxyAddr, "http://")
+			if err := waitTCPReady(hostPort, 2200*time.Millisecond); err != nil {
+				_ = cmd.Process.Kill()
+				_, _ = cmd.Process.Wait()
+				_ = os.Remove(cfgPath)
+				m.lastErr = err.Error()
+				return err
+			}
+		}
+		m.sbCmd = cmd
+		m.sbCfgPath = cfgPath
+		m.sbProxyAddr = proxyAddr
+		m.running = true
+		return nil
+	}
 
 	cfg, err := coreserial.LoadJSONConfig(strings.NewReader(configJSON))
 	if err != nil {
@@ -132,8 +201,25 @@ func (m *HotaruManager) StartCore(configJSON string) error {
 
 func (m *HotaruManager) ReloadCore(configJSON string) error {
 	// Validate the replacement config before tearing down an active core instance
-	// so malformed JSON cannot interrupt an otherwise healthy tunnel.
-	if _, parseErr := coreserial.LoadJSONConfig(strings.NewReader(configJSON)); parseErr != nil {
+	// so malformed JSON or missing engine cannot interrupt an otherwise healthy tunnel.
+	if isSingboxConfig(configJSON) {
+		m.mu.Lock()
+		assetDir := m.assetDir
+		m.mu.Unlock()
+		if findSingboxBinary(assetDir) == "" {
+			errMsg := "sing-box engine binary not available"
+			m.mu.Lock()
+			m.lastErr = errMsg
+			m.mu.Unlock()
+			return errors.New(errMsg)
+		}
+		if _, _, parseErr := sanitizeSingboxConfig(configJSON); parseErr != nil {
+			m.mu.Lock()
+			m.lastErr = parseErr.Error()
+			m.mu.Unlock()
+			return parseErr
+		}
+	} else if _, parseErr := coreserial.LoadJSONConfig(strings.NewReader(configJSON)); parseErr != nil {
 		errMsg := fmt.Sprintf("config parse error: %v", parseErr)
 		m.mu.Lock()
 		m.lastErr = errMsg
@@ -154,14 +240,7 @@ func (m *HotaruManager) ReloadCore(configJSON string) error {
 func (m *HotaruManager) StopCore() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
-	if m.instance != nil {
-		m.drainStatsLocked()
-		_ = m.instance.Close()
-		m.instance = nil
-	}
-	m.statsManager = nil
-	m.running = false
+	m.stopActiveCoresLocked()
 }
 
 func (m *HotaruManager) drainStatsLocked() {
@@ -229,6 +308,9 @@ func isValidPayloadType(contentType string) bool {
 }
 
 func probePayloadWithClient(ctx context.Context, client *http.Client, targetURL string, maxBytes int, closeConn bool) (probeOutcome, error) {
+	if maxBytes <= 0 {
+		return probeOutcome{}, errors.New("maxBytes must be positive")
+	}
 	// Payload throughput probe: trace from GET wire write through complete body download
 	// so pre-buffered response headers do not distort speed to fake multi-MB/s values.
 	var wroteReqAt time.Time
@@ -456,8 +538,10 @@ type outcomeResult struct {
 func (m *HotaruManager) ProbeLive(targetURL string, maxBytes int, timeoutMs int) (probeOutcome, error) {
 	m.mu.Lock()
 	inst := m.instance
+	sbProxy := m.sbProxyAddr
+	running := m.running
 	m.mu.Unlock()
-	if inst == nil {
+	if !running {
 		return probeOutcome{}, errors.New("core not running")
 	}
 	if timeoutMs <= 0 {
@@ -465,7 +549,22 @@ func (m *HotaruManager) ProbeLive(targetURL string, maxBytes int, timeoutMs int)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
-	return probeViaInstance(ctx, inst, targetURL, maxBytes, maxBytes > 0)
+	if inst != nil {
+		return probeViaInstance(ctx, inst, targetURL, maxBytes, maxBytes > 0)
+	}
+	if sbProxy != "" {
+		tr, err := buildSingboxProbeTransport(sbProxy, true)
+		if err != nil {
+			return probeOutcome{}, err
+		}
+		defer tr.CloseIdleConnections()
+		client := &http.Client{Transport: tr}
+		if maxBytes <= 0 {
+			return probeHeadless204WithClient(ctx, client, targetURL)
+		}
+		return probePayloadWithClient(ctx, client, targetURL, maxBytes, true)
+	}
+	return probeOutcome{}, errors.New("core not running")
 }
 
 func startProbeCoreInstance(configJSON string) (*core.Instance, error) {
@@ -497,6 +596,9 @@ func startProbeCoreInstance(configJSON string) (*core.Instance, error) {
 }
 
 func ProbeOutbound(configJSON string, targetURL string, maxBytes int, timeoutMs int) (probeOutcome, error) {
+	if isSingboxConfig(configJSON) {
+		return probeSingboxOutbound(configJSON, targetURL, maxBytes, timeoutMs)
+	}
 	inst, err := startProbeCoreInstance(configJSON)
 	if err != nil {
 		return probeOutcome{}, err
@@ -523,6 +625,9 @@ func ProbeOutboundTwoPhase(
 	sustainedBytes int,
 	sustainedTimeoutMs int,
 ) (probeOutcome, probeOutcome, error) {
+	if isSingboxConfig(configJSON) {
+		return probeSingboxOutboundTwoPhase(configJSON, waveURL, waveBytes, waveTimeoutMs, sustainedURL, sustainedBytes, sustainedTimeoutMs)
+	}
 	inst, err := startProbeCoreInstance(configJSON)
 	if err != nil {
 		return probeOutcome{}, probeOutcome{}, err

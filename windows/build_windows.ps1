@@ -96,6 +96,21 @@ if (-not (Test-Path $wintunPath)) {
     Remove-Item $wtmp, $wzip -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+$singboxPath = Join-Path $BinDir "sing-box.exe"
+if (-not (Test-Path $singboxPath)) {
+    Write-Host "      Downloading official sing-box.exe (v1.12.12)..." -ForegroundColor Yellow
+    $sbZip = Join-Path $env:TEMP "sing-box-1.12.12-windows-amd64.zip"
+    $sbTmp = Join-Path $env:TEMP "singbox_ext"
+    curl.exe -fSL --retry 3 "https://github.com/SagerNet/sing-box/releases/download/v1.12.12/sing-box-1.12.12-windows-amd64.zip" -o $sbZip
+    if ($LASTEXITCODE -ne 0) { throw "Failed downloading sing-box.exe" }
+    Remove-Item $sbTmp -Recurse -Force -ErrorAction SilentlyContinue
+    Expand-Archive -Path $sbZip -DestinationPath $sbTmp -Force
+    $sbExe = Get-ChildItem $sbTmp -Recurse -Filter "sing-box.exe" | Select-Object -First 1
+    if (-not $sbExe) { throw "sing-box.exe not found inside archive" }
+    Copy-Item $sbExe.FullName $singboxPath -Force
+    Remove-Item $sbTmp, $sbZip -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Write-Host "[3/4] Compiling Rust workspace (hotaru_service + hotaru_desktop)..." -ForegroundColor Cyan
 Push-Location $WinRoot
 try {
@@ -125,7 +140,7 @@ try {
     }
 
     $cargoToml = Get-Content (Join-Path $WinRoot "Cargo.toml") -Raw
-    $ver = if ($cargoToml -match 'version\s*=\s*"([^"]+)"') { $Matches[1] } else { "2.3.48" }
+    $ver = if ($cargoToml -match 'version\s*=\s*"([^"]+)"') { $Matches[1] } else { "2.3.51" }
     $zipName = "HotaruNet_v${ver}_windows_x64.zip"
     $zipOut = Join-Path $BinDir $zipName
     $pkgStage = Join-Path $env:TEMP "hotaru_pkg_$ver"
@@ -134,6 +149,15 @@ try {
     Copy-Item (Join-Path $targetDir "hotaru_desktop.exe") (Join-Path $pkgStage "HotaruNet.exe") -Force
     Copy-Item $srcService (Join-Path $pkgStage "hotaru_service.exe") -Force
     Copy-Item (Join-Path $BinDir "libhotarucore.dll"), (Join-Path $BinDir "wintun.dll") $pkgStage -Force
+    if (Test-Path $singboxPath) {
+        Copy-Item $singboxPath (Join-Path $pkgStage "sing-box.exe") -Force
+    }
+    foreach ($helperBin in @("aether.exe", "ciadpi.exe")) {
+        $helperPath = Join-Path $BinDir $helperBin
+        if (Test-Path $helperPath) {
+            Copy-Item $helperPath (Join-Path $pkgStage $helperBin) -Force
+        }
+    }
     if (Test-Path $wv2Loader) {
         Copy-Item $wv2Loader (Join-Path $pkgStage "WebView2Loader.dll") -Force
     }

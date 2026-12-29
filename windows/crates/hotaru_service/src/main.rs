@@ -1,15 +1,23 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
 use std::sync::Arc;
+#[cfg(windows)]
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
+#[cfg(windows)]
 use hotaru_core::ipc::{
     build_restricted_pipe_server, IpcRequest, IpcResponse, SERVICE_PIPE_NAME,
+    SERVICE_PROTOCOL_VERSION,
 };
+#[cfg(windows)]
 use hotaru_core::storage::{SplitTunnelMode, TunnelMode};
+#[cfg(windows)]
 use hotaru_core::tun_win::WINDOWS_SERVICE_NAME;
+#[cfg(windows)]
 use hotaru_core::HotaruEngine;
 
+#[cfg(windows)]
 #[derive(Default)]
 struct CliOptions {
     pipe: String,
@@ -21,6 +29,7 @@ struct CliOptions {
     auto_install_service: bool,
 }
 
+#[cfg(windows)]
 fn parse_args() -> CliOptions {
     let args: Vec<String> = std::env::args().collect();
     let mut opts = CliOptions {
@@ -80,7 +89,7 @@ fn spawn_parent_liveness_watch(
                 .unwrap_or(false);
         if exited {
             let _ = engine.disconnect().await;
-            shutdown_notify.notify_waiters();
+            shutdown_notify.notify_one();
         }
     });
 }
@@ -169,6 +178,10 @@ mod scm {
             dwNumServiceArgs: u32,
             lpServiceArgVectors: *const *const u16,
         ) -> i32;
+        fn QueryServiceStatus(
+            hService: *mut c_void,
+            lpServiceStatus: *mut ServiceStatus,
+        ) -> i32;
         fn ControlService(
             hService: *mut c_void,
             dwControl: u32,
@@ -212,58 +225,121 @@ mod scm {
         let Ok(exe) = std::env::current_exe() else {
             return false;
         };
-        let exe_str = exe.to_string_lossy();
+        let exe_str = exe.to_string_lossy().to_string();
         let lower = exe_str.to_ascii_lowercase();
         if lower.contains("\\temp\\") || lower.contains("\\tmp\\") {
             return false;
         }
-        let bin_cmd = format!("\"{exe_str}\" --service");
+        let file_name = exe
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let canonical = exe.with_file_name("hotaru_service.exe");
         let svc_name = wide(WINDOWS_SERVICE_NAME);
         let disp_name = wide("HotaruNet TUN Tunnel Service");
-        let bin_w = wide(&bin_cmd);
 
         unsafe {
             let scm = OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_ALL_ACCESS);
             if scm.is_null() {
                 return false;
             }
-            let mut svc = CreateServiceW(
-                scm,
-                svc_name.as_ptr(),
-                disp_name.as_ptr(),
-                SERVICE_ALL_ACCESS,
-                SERVICE_WIN32_OWN_PROCESS,
-                SERVICE_AUTO_START,
-                SERVICE_ERROR_NORMAL,
-                bin_w.as_ptr(),
-                ptr::null(),
-                ptr::null_mut(),
-                ptr::null(),
-                ptr::null(),
-                ptr::null(),
-            );
-            if svc.is_null() {
-                svc = OpenServiceW(scm, svc_name.as_ptr(), SERVICE_ALL_ACCESS);
-                if !svc.is_null() {
-                    let _ = ChangeServiceConfigW(
-                        svc,
-                        SERVICE_WIN32_OWN_PROCESS,
-                        SERVICE_AUTO_START,
-                        SERVICE_ERROR_NORMAL,
-                        bin_w.as_ptr(),
-                        ptr::null(),
-                        ptr::null_mut(),
-                        ptr::null(),
-                        ptr::null(),
-                        ptr::null(),
-                        disp_name.as_ptr(),
-                    );
+            // Look for an existing service first so we can stop it before replacing the binary.
+            let mut svc = OpenServiceW(scm, svc_name.as_ptr(), SERVICE_ALL_ACCESS);
+            let existed = !svc.is_null();
+            if existed {
+                let mut st = ServiceStatus {
+                    dw_service_type: SERVICE_WIN32_OWN_PROCESS,
+                    dw_current_state: 0,
+                    dw_controls_accepted: 0,
+                    dw_win32_exit_code: 0,
+                    dw_service_specific_exit_code: 0,
+                    dw_check_point: 0,
+                    dw_wait_hint: 0,
+                };
+                if QueryServiceStatus(svc, &mut st) != 0 && st.dw_current_state != SERVICE_STOPPED {
+                    let _ = ControlService(svc, SERVICE_CONTROL_STOP, &mut st);
+                    for _ in 0..300 {
+                        if QueryServiceStatus(svc, &mut st) != 0
+                            && st.dw_current_state == SERVICE_STOPPED
+                        {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
                 }
             }
+
+            // When launched from a staged alias (hotaru_service.exe.new / _upgrade.exe), install
+            // it under the canonical hotaru_service.exe name now that the old service is stopped.
+            let mut effective_exe = exe.clone();
+            if !file_name.eq_ignore_ascii_case("hotaru_service.exe")
+                && std::fs::copy(&exe, &canonical).is_ok()
+            {
+                effective_exe = canonical;
+            }
+            let eff_str = effective_exe.to_string_lossy().to_string();
+            let bin_cmd = format!("\"{eff_str}\" --service");
+            let bin_w = wide(&bin_cmd);
+
+            if !existed {
+                svc = CreateServiceW(
+                    scm,
+                    svc_name.as_ptr(),
+                    disp_name.as_ptr(),
+                    SERVICE_ALL_ACCESS,
+                    SERVICE_WIN32_OWN_PROCESS,
+                    SERVICE_AUTO_START,
+                    SERVICE_ERROR_NORMAL,
+                    bin_w.as_ptr(),
+                    ptr::null(),
+                    ptr::null_mut(),
+                    ptr::null(),
+                    ptr::null(),
+                    ptr::null(),
+                );
+                if svc.is_null() {
+                    svc = OpenServiceW(scm, svc_name.as_ptr(), SERVICE_ALL_ACCESS);
+                }
+            } else {
+                let _ = ChangeServiceConfigW(
+                    svc,
+                    SERVICE_WIN32_OWN_PROCESS,
+                    SERVICE_AUTO_START,
+                    SERVICE_ERROR_NORMAL,
+                    bin_w.as_ptr(),
+                    ptr::null(),
+                    ptr::null_mut(),
+                    ptr::null(),
+                    ptr::null(),
+                    ptr::null(),
+                    disp_name.as_ptr(),
+                );
+            }
             let ok = if !svc.is_null() {
-                let _ = StartServiceW(svc, 0, ptr::null());
+                let mut started = false;
+                for _ in 0..120 {
+                    if StartServiceW(svc, 0, ptr::null()) != 0 {
+                        started = true;
+                        break;
+                    }
+                    let mut st = ServiceStatus {
+                        dw_service_type: SERVICE_WIN32_OWN_PROCESS,
+                        dw_current_state: 0,
+                        dw_controls_accepted: 0,
+                        dw_win32_exit_code: 0,
+                        dw_service_specific_exit_code: 0,
+                        dw_check_point: 0,
+                        dw_wait_hint: 0,
+                    };
+                    if QueryServiceStatus(svc, &mut st) != 0 && st.dw_current_state == SERVICE_RUNNING
+                    {
+                        started = true;
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
                 CloseServiceHandle(svc);
-                true
+                started
             } else {
                 false
             };
@@ -335,7 +411,9 @@ mod scm {
             SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
                 report_status(SERVICE_STOP_PENDING, 5000);
                 if let Some(n) = SVC_STOP_NOTIFY.get() {
-                    n.notify_waiters();
+                    // notify_one stores a permit when no waiter is currently registered,
+                    // so a stop arriving between loop iterations cannot be lost.
+                    n.notify_one();
                 }
                 0
             }
@@ -446,7 +524,7 @@ async fn run_ipc_server(
             let mut line = String::new();
             let mut should_shutdown = false;
             if lines.read_line(&mut line).await.unwrap_or(0) > 0 {
-                let response = match serde_json::from_str::<IpcRequest>(line.trim()) {
+                let mut response = match serde_json::from_str::<IpcRequest>(line.trim()) {
                     Ok(req) => match req {
                         IpcRequest::Ping { token } => {
                             if verify_token(&token_c, &token, persistent_service) {
@@ -468,6 +546,10 @@ async fn run_ipc_server(
                             split_tunnel_mode,
                             client_id,
                             telemetry_seq,
+                            preferred_guid,
+                            preferred_delay_ms,
+                            protocol_lock,
+                            emergency_mode,
                         } => {
                             if !verify_token(&token_c, &token, persistent_service) {
                                 IpcResponse::Err {
@@ -477,6 +559,12 @@ async fn run_ipc_server(
                                 hotaru_core::telemetry::adopt_client_identity(client_id, telemetry_seq);
                                 if let Some(gm) = gaming_mode {
                                     let _ = engine_c.set_gaming_mode(gm);
+                                }
+                                if let Some(pl) = protocol_lock {
+                                    let _ = engine_c.set_protocol_lock(&pl);
+                                }
+                                if let Some(em) = emergency_mode {
+                                    let _ = engine_c.set_emergency_mode(em);
                                 }
                                 if split_tunnel_mode.is_some()
                                     || direct_apps_enabled.is_some()
@@ -501,7 +589,14 @@ async fn run_ipc_server(
                                         )
                                         .await;
                                 }
-                                let res = engine_c.connect_local(TunnelMode::Tun, force_rescan).await;
+                                let res = engine_c
+                                    .connect_local_with_preferred(
+                                        TunnelMode::Tun,
+                                        force_rescan,
+                                        preferred_guid,
+                                        preferred_delay_ms,
+                                    )
+                                    .await;
                                 match res {
                                     Ok(snapshot) => IpcResponse::Ok { snapshot },
                                     Err(message) => IpcResponse::Err { message },
@@ -614,13 +709,16 @@ async fn run_ipc_server(
                     },
                 };
 
+                if let IpcResponse::Ok { snapshot } = &mut response {
+                    snapshot.service_protocol = SERVICE_PROTOCOL_VERSION;
+                }
                 if let Ok(mut out) = serde_json::to_string(&response) {
                     out.push('\n');
                     let _ = writer.write_all(out.as_bytes()).await;
                     let _ = writer.flush().await;
                 }
                 if should_shutdown {
-                    shutdown_c.notify_waiters();
+                    shutdown_c.notify_one();
                 }
             }
         });

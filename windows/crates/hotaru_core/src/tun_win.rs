@@ -11,9 +11,11 @@ use std::time::Duration;
 
 use crate::ipc::{
     send_pipe_request, send_pipe_request_timeout, IpcRequest, IpcResponse, IpcStatusSnapshot,
-    SERVICE_PIPE_NAME,
+    SERVICE_PIPE_NAME, SERVICE_PROTOCOL_VERSION,
 };
-use crate::storage::{with_state, SplitTunnelMode};
+use crate::storage::SplitTunnelMode;
+#[cfg(windows)]
+use crate::storage::with_state;
 
 pub const WINDOWS_SERVICE_NAME: &str = "HotaruNetService";
 
@@ -109,15 +111,28 @@ pub fn wait_for_process_exit(_pid: u32) -> bool {
 fn find_service_exe() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let cand = dir.join("hotaru_service.exe");
-            if cand.exists() {
-                return Some(cand);
+            // build_windows.ps1 stages a newer service as hotaru_service.exe.new when the
+            // canonical file is locked by a running service. Always prefer the newest copy.
+            let mut cands: Vec<PathBuf> = ["hotaru_service.exe", "hotaru_service_upgrade.exe", "hotaru_service.exe.new"]
+                .iter()
+                .map(|name| dir.join(name))
+                .filter(|p| p.exists())
+                .collect();
+            cands.sort_by_key(|p| {
+                std::fs::metadata(p)
+                    .and_then(|m| m.modified())
+                    .ok()
+            });
+            if let Some(newest) = cands.pop() {
+                return Some(newest);
             }
         }
     }
-    let dev_cand = PathBuf::from("hotaru_service.exe");
-    if dev_cand.exists() {
-        return Some(dev_cand);
+    for name in ["hotaru_service.exe", "hotaru_service_upgrade.exe", "hotaru_service.exe.new"] {
+        let dev_cand = PathBuf::from(name);
+        if dev_cand.exists() {
+            return Some(dev_cand);
+        }
     }
     None
 }
@@ -128,6 +143,25 @@ fn generate_pipe_and_token() -> (String, String) {
     let tok = hex::encode(rnd);
     let suffix = &tok[..16];
     (format!(r"\\.\pipe\HotaruTun_{suffix}"), tok)
+}
+
+/// ShellExecute "runas" requires an executable `.exe` extension. When `build_windows.ps1`
+/// stages an updated service as `hotaru_service.exe.new` (because the canonical file is locked),
+/// copy it to an unlocked `.exe` alias before invoking UAC elevation.
+#[cfg(windows)]
+fn prepare_elevated_exe(exe: &PathBuf) -> Result<PathBuf, String> {
+    let file_name = exe
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if file_name.ends_with(".new") {
+        let upgraded = exe.with_file_name("hotaru_service_upgrade.exe");
+        std::fs::copy(exe, &upgraded)
+            .map_err(|e| format!("Failed to stage elevated helper exe: {e}"))?;
+        Ok(upgraded)
+    } else {
+        Ok(exe.clone())
+    }
 }
 
 #[cfg(windows)]
@@ -147,8 +181,9 @@ fn launch_elevated_helper(exe: &PathBuf, pipe_name: &str, token: &str) -> Result
         ) -> isize;
     }
 
+    let launch_exe = prepare_elevated_exe(exe)?;
     let verb: Vec<u16> = "runas\0".encode_utf16().collect();
-    let file_str = exe.to_string_lossy();
+    let file_str = launch_exe.to_string_lossy();
     let file_w: Vec<u16> = file_str.encode_utf16().chain(std::iter::once(0)).collect();
     let pid = std::process::id();
     let auto_svc = if with_state(|s| s.auto_install_tun_service) {
@@ -160,7 +195,7 @@ fn launch_elevated_helper(exe: &PathBuf, pipe_name: &str, token: &str) -> Result
         "--elevated-pipe \"{pipe_name}\" --token \"{token}\" --parent-pid {pid}{auto_svc}"
     );
     let params_w: Vec<u16> = params_str.encode_utf16().chain(std::iter::once(0)).collect();
-    let work_dir = exe
+    let work_dir = launch_exe
         .parent()
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
@@ -193,6 +228,60 @@ fn launch_elevated_helper(_exe: &PathBuf, _pipe_name: &str, _token: &str) -> Res
     Err("Not on Windows".to_string())
 }
 
+/// Run `hotaru_service.exe --install-service` elevated so a stale installed service is
+/// replaced with the copy shipped alongside the current HotaruNet build.
+#[cfg(windows)]
+fn launch_elevated_service_install(exe: &PathBuf) -> bool {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut c_void,
+            lpOperation: *const u16,
+            lpFile: *const u16,
+            lpParameters: *const u16,
+            lpDirectory: *const u16,
+            nShowCmd: i32,
+        ) -> isize;
+    }
+
+    let Ok(launch_exe) = prepare_elevated_exe(exe) else {
+        return false;
+    };
+
+    let verb: Vec<u16> = "runas\0".encode_utf16().collect();
+    let file_str = launch_exe.to_string_lossy();
+    let file_w: Vec<u16> = file_str.encode_utf16().chain(std::iter::once(0)).collect();
+    let params_w: Vec<u16> = "--install-service\0".encode_utf16().collect();
+    let work_dir = launch_exe
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let work_w: Vec<u16> = work_dir.encode_utf16().chain(std::iter::once(0)).collect();
+    let hinst = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            verb.as_ptr(),
+            file_w.as_ptr(),
+            params_w.as_ptr(),
+            if work_dir.is_empty() {
+                ptr::null()
+            } else {
+                work_w.as_ptr()
+            },
+            0,
+        )
+    };
+    hinst > 32
+}
+
+#[cfg(not(windows))]
+fn launch_elevated_service_install(_exe: &PathBuf) -> bool {
+    false
+}
+
 pub async fn ensure_elevated_tun_channel(cancel_flag: &AtomicBool) -> Result<(String, String), String> {
     // 1. Check already-active helper pipe
     let existing = {
@@ -211,18 +300,45 @@ pub async fn ensure_elevated_tun_channel(cancel_flag: &AtomicBool) -> Result<(St
         }
     }
 
-    // 2. Check standing Windows service pipe if user installed it as a system service
+    // 2. Check standing Windows service pipe if user installed it as a system service.
+    // If it is an older build, ask for elevation once to replace/restart it with the copy
+    // next to this app; if the user declines we still keep working with the old service.
     let service_token = String::new();
-    if matches!(
-        send_pipe_request(
-            SERVICE_PIPE_NAME,
-            &IpcRequest::Ping {
-                token: service_token.clone()
+    let mut service_ping = send_pipe_request(
+        SERVICE_PIPE_NAME,
+        &IpcRequest::Ping {
+            token: service_token.clone(),
+        },
+    )
+    .await;
+    if let Ok(IpcResponse::Ok { snapshot }) = &service_ping {
+        if snapshot.service_protocol < SERVICE_PROTOCOL_VERSION && !cancel_flag.load(Ordering::Relaxed)
+        {
+            if let Some(exe) = find_service_exe() {
+                if launch_elevated_service_install(&exe) {
+                    for _ in 0..75 {
+                        if cancel_flag.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        service_ping = send_pipe_request(
+                            SERVICE_PIPE_NAME,
+                            &IpcRequest::Ping {
+                                token: service_token.clone(),
+                            },
+                        )
+                        .await;
+                        if let Ok(IpcResponse::Ok { snapshot }) = &service_ping {
+                            if snapshot.service_protocol >= SERVICE_PROTOCOL_VERSION {
+                                break;
+                            }
+                        }
+                    }
+                }
             }
-        )
-        .await,
-        Ok(IpcResponse::Ok { .. })
-    ) {
+        }
+    }
+    if matches!(service_ping, Ok(IpcResponse::Ok { .. })) {
         let mut g = helper_lock().lock().unwrap();
         g.pipe_name = Some(SERVICE_PIPE_NAME.to_string());
         g.token = Some(service_token.clone());
@@ -267,6 +383,19 @@ pub async fn ensure_elevated_tun_channel(cancel_flag: &AtomicBool) -> Result<(St
         }
     }
 
+    // Timed out waiting for the helper: make sure an elevation prompt that eventually
+    // succeeded does not leave an orphaned elevated helper process behind.
+    tokio::spawn(async move {
+        for _ in 0..15 {
+            if send_pipe_request(&pipe, &IpcRequest::Shutdown { token: tok.clone() })
+                .await
+                .is_ok()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+    });
     Err("Timed out waiting for elevated TUN helper to start".to_string())
 }
 
@@ -275,6 +404,8 @@ pub async fn remote_connect_tun(
     direct_apps_enabled: bool,
     direct_apps: Vec<String>,
     split_tunnel_mode: SplitTunnelMode,
+    preferred_guid: Option<String>,
+    preferred_delay_ms: Option<i64>,
     cancel_flag: &AtomicBool,
 ) -> Result<IpcStatusSnapshot, String> {
     #[cfg(not(windows))]
@@ -284,6 +415,8 @@ pub async fn remote_connect_tun(
             direct_apps_enabled,
             direct_apps,
             split_tunnel_mode,
+            preferred_guid,
+            preferred_delay_ms,
             cancel_flag,
         );
         return Err("TUN Mode is only available on Windows; use System Proxy or No Proxy mode on Linux.".to_string());
@@ -291,8 +424,18 @@ pub async fn remote_connect_tun(
     #[cfg(windows)]
     {
         let (pipe, token) = ensure_elevated_tun_channel(cancel_flag).await?;
-        let (client_id, telemetry_seq, gaming_mode) =
-            with_state(|s| (s.client_id.clone(), s.telemetry_seq, s.gaming_mode));
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Err("Cancelled".to_string());
+        }
+        let (client_id, telemetry_seq, gaming_mode, protocol_lock, emergency_mode) = with_state(|s| {
+            (
+                s.client_id.clone(),
+                s.telemetry_seq,
+                s.gaming_mode,
+                s.protocol_lock.clone(),
+                s.emergency_mode,
+            )
+        });
         match send_pipe_request_timeout(
             &pipe,
             &IpcRequest::ConnectTun {
@@ -304,8 +447,14 @@ pub async fn remote_connect_tun(
                 split_tunnel_mode: Some(split_tunnel_mode),
                 client_id: Some(client_id),
                 telemetry_seq: Some(telemetry_seq),
+                preferred_guid,
+                preferred_delay_ms,
+                protocol_lock: Some(protocol_lock),
+                emergency_mode: Some(emergency_mode),
             },
-            Duration::from_secs(90),
+            // A full scan in the service process can take up to ~75s on slow networks plus
+            // feed refresh and shootout; 150s avoids aborting a still-progressing TUN connect.
+            Duration::from_secs(150),
         )
         .await?
         {

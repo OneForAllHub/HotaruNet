@@ -10,6 +10,7 @@ import com.v2ray.ang.core.CoreConfigManager
 import com.v2ray.ang.core.CoreNativeManager
 import com.v2ray.ang.core.CoreServiceManager
 import com.v2ray.ang.core.HotaruHealthPolicy
+import com.v2ray.ang.core.HotaruSingboxManager
 import com.v2ray.ang.core.HotaruTunnelProbe
 import java.security.MessageDigest
 import com.v2ray.ang.dto.UrlContentRequest
@@ -68,13 +69,15 @@ object HotaruSmartEngine {
     private const val KEY_VERIFIED_GUIDS = "hotaru_smart_http_verified_guids_v2"
     private const val KEY_HOT_BACKUP_QUEUE = "hotaru_hot_backup_queue_v1"
     private const val KEY_SHARED_BLACKLIST_MMKV = "hotaru_shared_blacklist_v1"
+    private const val KEY_PROTOCOL_LOCK_MMKV = "hotaru_protocol_lock_v1"
     private const val KEY_SCAN_REJECTED_MMKV = "hotaru_scan_rejected_v1"
     private const val KEY_GATE_ORDER_GUIDS_MMKV = "hotaru_gate_order_guids_v1"
     private const val SCAN_REJECT_TTL_MS = 10 * 60_000L
 
     // Full-pool real-latency sweep (Wi-Fi / SIM / any ISP): single-URL 0-byte HTTP 204 through
     // each candidate's own proxy tunnel. Timeout >= 4000ms per GEMINI.md so cold TLS handshakes succeed.
-    private const val REAL_PING_BATCH_SIZE = 64
+    // Bounded to 32 concurrent probes on mobile to prevent CPU/RAM/radio spikes and TLS contention.
+    private const val REAL_PING_BATCH_SIZE = 32
     private const val REAL_PING_TIMEOUT_MS = 4_000L
     internal const val FAILOVER_STRATIFIED_BUDGET_MS = 52_000L
     internal const val FAILOVER_SWEEP_RESERVE_MS = 28_000L
@@ -121,19 +124,109 @@ object HotaruSmartEngine {
     internal fun currentEvidenceNetwork(context: Context): String =
         runCatching { evidenceNetwork(context.applicationContext) }.getOrDefault("")
 
+    private fun resolveActiveDataTelephonyManager(
+        context: Context,
+        caps: NetworkCapabilities?,
+    ): android.telephony.TelephonyManager? {
+        val baseTm = context.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
+            ?: return null
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && caps != null) {
+            val spec = runCatching { caps.networkSpecifier }.getOrNull()
+            if (spec is android.net.TelephonyNetworkSpecifier) {
+                val subId = spec.subscriptionId
+                if (subId != android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                    return runCatching { baseTm.createForSubscriptionId(subId) }.getOrDefault(baseTm)
+                }
+            }
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+            val dataSubId = runCatching {
+                android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
+            }.getOrDefault(android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+            if (dataSubId != android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                return runCatching { baseTm.createForSubscriptionId(dataSubId) }.getOrDefault(baseTm)
+            }
+        }
+        return baseTm
+    }
+
+    private fun resolvePhysicalNetwork(cm: ConnectivityManager?): Pair<android.net.Network?, NetworkCapabilities?> {
+        if (cm == null) return null to null
+        val active = cm.activeNetwork
+        val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+        if (active != null && activeCaps != null &&
+            !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+            activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        ) {
+            return active to activeCaps
+        }
+        val candidates = cm.allNetworks.mapNotNull { net ->
+            val c = cm.getNetworkCapabilities(net) ?: return@mapNotNull null
+            if (c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                !c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                !c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+            ) {
+                return@mapNotNull null
+            }
+            net to c
+        }
+        val best = candidates.maxWithOrNull(
+            compareBy<Pair<android.net.Network, NetworkCapabilities>>(
+                { (_, c) -> if (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) 1 else 0 },
+                { (_, c) ->
+                    when {
+                        c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 3
+                        c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 2
+                        c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 1
+                        else -> 0
+                    }
+                },
+            )
+        )
+        return best ?: (active to activeCaps)
+    }
+
+    internal fun isGlobalIpv6Address(address: java.net.InetAddress?): Boolean {
+        if (address !is java.net.Inet6Address) return false
+        val bytes = address.address
+        // RFC 4291 Global Unicast IPv6 is 2000::/3 (excludes ULA fc00::/7, link-local fe80::/10,
+        // site-local fec0::/10, loopback ::1, unspecified ::, and multicast ff00::/8).
+        return bytes.size == 16 && (bytes[0].toInt() and 0xE0) == 0x20
+    }
+
+    internal fun computeAdaptiveMtu(
+        kind: NetworkKind,
+        linkMtu: Int,
+        isGamingMode: Boolean,
+        hasGlobalIpv6: Boolean = false,
+    ): Int {
+        val baseMax = when {
+            isGamingMode -> 1340
+            kind == NetworkKind.WIFI || kind == NetworkKind.ETHERNET -> {
+                if (linkMtu in 1280..1492) 1380 else 1400
+            }
+            kind == NetworkKind.CELLULAR -> if (hasGlobalIpv6) 1340 else 1360
+            else -> 1360
+        }
+        if (linkMtu !in 1280..1500) {
+            return baseMax
+        }
+        val overhead = when {
+            kind == NetworkKind.CELLULAR && hasGlobalIpv6 -> 100
+            kind == NetworkKind.CELLULAR || hasGlobalIpv6 -> 92
+            else -> 80
+        }
+        return (linkMtu - overhead).coerceIn(1280, baseMax)
+    }
+
+    internal fun computeAdaptiveHevTimeout(kind: NetworkKind, isGamingMode: Boolean): String =
+        if (isGamingMode) "180,30" else kind.hevTimeout
+
     private fun evidenceNetwork(context: Context): String {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return ""
         val active = cm.activeNetwork
         val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
-        val physicalNet = when {
-            active != null && activeCaps != null && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> active
-            else -> cm.allNetworks.firstOrNull { net ->
-                val c = cm.getNetworkCapabilities(net) ?: return@firstOrNull false
-                !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                    c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            }
-        }
-        val physCaps = physicalNet?.let { cm.getNetworkCapabilities(it) }
+        val (physicalNet, physCaps) = resolvePhysicalNetwork(cm)
         val transport = when {
             physCaps == null -> "OTHER"
             physCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
@@ -157,10 +250,13 @@ object HotaruSmartEngine {
             else -> active?.toString().orEmpty()
         }
         if (network.isEmpty()) return ""
-        val operator = runCatching {
-            (context.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager)
-                ?.networkOperator.orEmpty()
-        }.getOrDefault("")
+        val operator = if (transport == "CELLULAR") {
+            runCatching {
+                resolveActiveDataTelephonyManager(context, physCaps)?.networkOperator.orEmpty()
+            }.getOrDefault("")
+        } else {
+            ""
+        }
         return networkProfileKey(operator, network)
     }
 
@@ -169,7 +265,7 @@ object HotaruSmartEngine {
         return sha256Hex("$operator|$network")
     }
 
-    private fun monotonicNowMs(): Long = System.nanoTime() / 1_000_000L
+    private fun monotonicNowMs(): Long = android.os.SystemClock.elapsedRealtime()
 
     private fun evidenceKey(guid: String, network: String) = "hotaru_evidence_v3_${guid}_$network"
     private fun identityEvidenceKey(fingerprint: String, network: String) = "hotaru_evidence_id_v3_${fingerprint}_$network"
@@ -330,6 +426,8 @@ object HotaruSmartEngine {
     private const val KEY_LAST_HARVEST_MS = "hotaru_smart_last_harvest_ms"
     private const val KEY_LAST_FEED_SHA256 = "hotaru_last_feed_sha256"
     private const val KEY_ACTIVE_NET_KIND = "hotaru_smart_net_kind"
+    private const val KEY_ACTIVE_NET_METERED = "hotaru_smart_net_metered"
+    private const val KEY_ACTIVE_NET_HAS_IPV6 = "hotaru_smart_net_has_ipv6"
     private const val KEY_NET_SUMMARY_EN = "hotaru_net_summary_en"
     private const val KEY_NET_SUMMARY_FA = "hotaru_net_summary_fa"
 
@@ -338,12 +436,12 @@ object HotaruSmartEngine {
     private const val LIVE_HARVEST_HEALTHY_INTERVAL_MS = 30 * 60_000L
     private const val FEED_CACHE_BUCKET_MS = 15 * 60_000L
     private const val MAX_POOL_SERVERS = 450
-    private const val STAGE1_CONCURRENCY = 96
+    private const val STAGE1_CONCURRENCY = 48
     private const val STAGE1_TIMEOUT_MS = 1200
     private const val STAGE1_RETRY_TIMEOUT_MS = 900
     private const val STAGE1_FALLBACK_TIMEOUT_MS = 2200
     private const val STAGE1_TOP_CANDIDATES = 450
-    private const val STAGE2_CONCURRENCY = 24
+    private const val STAGE2_CONCURRENCY = 12
     private const val STAGE2_TIMEOUT_MS = 4500L
     private const val STAGE3_TIMEOUT_MS = 7_500L
     private const val SCAN_TOTAL_BUDGET_MS = 56_000L
@@ -363,9 +461,9 @@ object HotaruSmartEngine {
     private const val STAGE3_FALLBACK_URL = "https://cp.cloudflare.com/generate_204"
     private const val STAGE3_YOUTUBE_URL = "https://www.gstatic.com/generate_204"
     private const val STAGE3_CF_PAYLOAD_URL = "https://speed.cloudflare.com/__down?bytes=32768"
-    private const val STAGE3_PAYLOAD_URL = STAGE3_CF_PAYLOAD_URL
-    private const val STAGE3_FALLBACK_PAYLOAD_URL = "https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"
     private const val STAGE3_GOOGLE_CDN_PAYLOAD_URL = "https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js"
+    private const val STAGE3_PAYLOAD_URL = STAGE3_GOOGLE_CDN_PAYLOAD_URL
+    private const val STAGE3_FALLBACK_PAYLOAD_URL = STAGE3_CF_PAYLOAD_URL
     private const val PAYLOAD_PROBE_BYTES = 32_768
     private const val BLACKLIST_TTL_MS = 3 * 60_000L
     // Latency-first selector (v2rayNG "Test real delays" style): global real-delay sweep,
@@ -558,14 +656,47 @@ object HotaruSmartEngine {
         return describeProfileMethod(cleanGuid, MmkvManager.decodeServerConfig(cleanGuid))
     }
 
+    internal fun isAetherMasqueProfile(profile: ProfileItem?): Boolean {
+        if (profile == null || profile.configType != EConfigType.CUSTOM_OUTBOUND) return false
+        return profile.remarks.orEmpty().contains("Aether MASQUE", ignoreCase = true)
+    }
+
+    internal fun isWarpInWarpProfile(profile: ProfileItem?): Boolean {
+        if (profile == null || profile.configType != EConfigType.CUSTOM_OUTBOUND) return false
+        val rem = profile.remarks.orEmpty()
+        return rem.contains("WARP-in-WARP", ignoreCase = true) || rem.contains("| WoW", ignoreCase = true)
+    }
+
+    internal fun isByeDpiSosProfile(profile: ProfileItem?): Boolean {
+        if (profile == null || profile.configType != EConfigType.CUSTOM_OUTBOUND) return false
+        return profile.remarks.orEmpty().contains("ByeDPI", ignoreCase = true)
+    }
+
+    internal fun isHotaruSelectableProfile(
+        profile: ProfileItem?,
+        emergencyAllowed: Boolean = isEmergencyModeEnabled(),
+    ): Boolean {
+        if (profile == null) return false
+        if (isWarpInWarpProfile(profile) || isAetherMasqueProfile(profile)) return true
+        if (isByeDpiSosProfile(profile)) return emergencyAllowed
+        return EConfigType.isHotaruSupported(profile.configType)
+    }
+
     internal fun describeProfileMethod(guid: String?, profile: ProfileItem?): String {
         val g = guid?.trim().orEmpty()
+        if (isAetherMasqueProfile(profile)) {
+            return "Cloudflare Aether • MASQUE GFW"
+        }
+        if (isWarpInWarpProfile(profile)) {
+            return "Cloudflare WARP-in-WARP • WoW"
+        }
+        if (isByeDpiSosProfile(profile)) {
+            return "SOS ByeDPI • Local DPI Split"
+        }
         if (g == "hotaru_direct_dpi_shield") {
             return "Direct DPI Shield • TLS Fragment"
         }
         if (profile == null) return ""
-        val remarks = profile.remarks.orEmpty()
-        val flag = extractFlagEmoji(remarks)
         val coreLabel = when (profile.configType) {
             EConfigType.SHADOWSOCKS -> {
                 val cipher = profile.method?.lowercase().orEmpty()
@@ -573,6 +704,11 @@ object HotaruSmartEngine {
             }
             EConfigType.HYSTERIA2 -> "Hysteria 2 • QUIC"
             EConfigType.HYSTERIA -> "Hysteria • QUIC"
+            EConfigType.TUIC -> "TUIC v5 • QUIC"
+            EConfigType.ANYTLS -> "AnyTLS • Padding"
+            EConfigType.SHADOWTLS -> "ShadowTLS v3"
+            EConfigType.WIREGUARD -> if (profile.finalMask.isNullOrBlank()) "Cloudflare WARP • WG" else "Cloudflare WARP • AWG"
+            EConfigType.MASQUE -> if (profile.alpn.equals("h2", ignoreCase = true)) "Cloudflare MASQUE • H2" else "Cloudflare MASQUE • H3"
             EConfigType.SOCKS -> "SOCKS"
             EConfigType.HTTP -> "HTTP"
             EConfigType.VLESS, EConfigType.VMESS, EConfigType.TROJAN -> {
@@ -607,7 +743,7 @@ object HotaruSmartEngine {
             }
             else -> "Unsupported protocol"
         }
-        return if (!flag.isNullOrEmpty()) "$flag $coreLabel" else coreLabel
+        return coreLabel
     }
 
     private val PREBENCH_KBPS_REGEX = Regex("""(\d+(?:\.\d+)?)\s*(KiB|KB|MiB|MB)/s""", RegexOption.IGNORE_CASE)
@@ -616,7 +752,7 @@ object HotaruSmartEngine {
     // profiles can still be imported manually, but they are not parsed out of
     // arbitrary Telegram text (which would match ordinary web links).
     private val URI_REGEX = Regex(
-        """(?:vless|vmess|trojan|ss|hysteria2|hy2)://[^\s<>'`\\]+""",
+        """(?:vless|vmess|trojan|ss|hysteria2|hy2|hysteria|tuic|anytls|shadowtls|wireguard|wg|masque)://[^\s<>'`\\]+""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -828,6 +964,354 @@ object HotaruSmartEngine {
     private val _networkHealthyServersFlow = MutableStateFlow<List<HealthyServerInfo>>(emptyList())
     val networkHealthyServersFlow: StateFlow<List<HealthyServerInfo>> = _networkHealthyServersFlow.asStateFlow()
 
+    const val PROTOCOL_LOCK_SOS_BYEDPI = "sos_byedpi"
+
+    enum class ProtocolFamily(val key: String, val label: String) {
+        VLESS_REALITY("vless_reality", "VLESS REALITY"),
+        VLESS_XHTTP("vless_xhttp", "VLESS XHTTP"),
+        WS_GRPC_TLS("ws_grpc_tls", "WS/gRPC+TLS"),
+        TROJAN("trojan", "Trojan"),
+        SHADOWSOCKS("shadowsocks", "Shadowsocks"),
+        HYSTERIA2("hysteria2", "Hysteria v1/v2"),
+        TUIC("tuic", "TUIC v5"),
+        ANYTLS("anytls", "AnyTLS"),
+        SHADOWTLS("shadowtls", "ShadowTLS v3"),
+        WARP_MASQUE("warp_masque", "WARP / MASQUE"),
+    }
+
+    data class ProtocolHealthEntry(
+        val family: ProtocolFamily,
+        val status: String = "idle", // "idle" | "testing" | "working" | "degraded" | "fake" | "blocked" | "unavailable"
+        val availableNodes: Int = 0,
+        val testedNodes: Int = 0,
+        val workingNodes: Int = 0,
+        val bestSpeedBps: Long = 0L,
+        val bestDelayMs: Long = 0L,
+        val webOk: Boolean = false,
+        val youtubeOk: Boolean = false,
+        val fakeDetected: Boolean = false,
+        val updatedAtMs: Long = 0L,
+    )
+
+    private val protocolHealthLock = Any()
+    @Volatile
+    private var activeConnectedProtocolFamily: ProtocolFamily? = null
+    private val protocolHealthMap = LinkedHashMap<ProtocolFamily, ProtocolHealthEntry>().apply {
+        ProtocolFamily.entries.forEach { put(it, ProtocolHealthEntry(family = it)) }
+    }
+    private val _protocolHealthMatrixFlow = MutableStateFlow(protocolHealthMap.values.toList())
+    val protocolHealthMatrixFlow: StateFlow<List<ProtocolHealthEntry>> = _protocolHealthMatrixFlow.asStateFlow()
+
+    private val _protocolLockFlow = MutableStateFlow(
+        normalizeProtocolLock(
+            runCatching { MmkvManager.decodeSettingsString(KEY_PROTOCOL_LOCK_MMKV) }.getOrNull()
+        )
+    )
+    val protocolLockFlow: StateFlow<String> = _protocolLockFlow.asStateFlow()
+
+    /**
+     * Wave 3 Isolated Emergency Mode (opt-in only, default OFF).
+     * Strictly isolated from the primary >= 1 MB/s subscription pool; enables Direct DPI Shield
+     * (TLS ClientHello fragmentation + UDP noise) only when the user explicitly opts in.
+     */
+    private val _emergencyModeFlow = MutableStateFlow(
+        runCatching { MmkvManager.decodeSettingsBool(AppConfig.PREF_HOTARU_EMERGENCY_MODE, false) }.getOrDefault(false)
+    )
+    val emergencyModeFlow: StateFlow<Boolean> = _emergencyModeFlow.asStateFlow()
+
+    fun isEmergencyModeEnabled(): Boolean {
+        val persisted = runCatching { MmkvManager.decodeSettingsBool(AppConfig.PREF_HOTARU_EMERGENCY_MODE, false) }
+            .getOrDefault(_emergencyModeFlow.value)
+        if (_emergencyModeFlow.value != persisted) {
+            _emergencyModeFlow.value = persisted
+        }
+        return persisted
+    }
+
+    fun setEmergencyModeEnabled(enabled: Boolean): Boolean {
+        runCatching { MmkvManager.encodeSettings(AppConfig.PREF_HOTARU_EMERGENCY_MODE, enabled) }
+        _emergencyModeFlow.value = enabled
+        if (!enabled) {
+            HotaruByeDpiManager.stop()
+            if (_protocolLockFlow.value == PROTOCOL_LOCK_SOS_BYEDPI) {
+                setProtocolLock("auto")
+            }
+        }
+        return enabled
+    }
+
+    fun normalizeProtocolLock(raw: String?): String {
+        val clean = raw?.trim()?.lowercase().orEmpty()
+        if (clean.isEmpty() || clean == "auto") return "auto"
+        if (clean == PROTOCOL_LOCK_SOS_BYEDPI) return PROTOCOL_LOCK_SOS_BYEDPI
+        return ProtocolFamily.entries.firstOrNull { it.key == clean }?.key ?: "auto"
+    }
+
+    fun getProtocolLock(): String {
+        val persisted = runCatching { MmkvManager.decodeSettingsString(KEY_PROTOCOL_LOCK_MMKV) }.getOrNull()
+        var norm = normalizeProtocolLock(persisted ?: _protocolLockFlow.value)
+        if (norm == PROTOCOL_LOCK_SOS_BYEDPI && !isEmergencyModeEnabled()) {
+            norm = "auto"
+            runCatching { MmkvManager.encodeSettings(KEY_PROTOCOL_LOCK_MMKV, norm) }
+        }
+        if (_protocolLockFlow.value != norm) {
+            _protocolLockFlow.value = norm
+        }
+        return norm
+    }
+
+    fun setProtocolLock(familyKey: String): String {
+        val norm = normalizeProtocolLock(familyKey)
+        runCatching { MmkvManager.encodeSettings(KEY_PROTOCOL_LOCK_MMKV, norm) }
+        _protocolLockFlow.value = norm
+        return norm
+    }
+
+    fun classifyProtocolFamily(config: ProfileItem): ProtocolFamily {
+        if (isWarpInWarpProfile(config) || isAetherMasqueProfile(config)) {
+            return ProtocolFamily.WARP_MASQUE
+        }
+        val net = config.network?.lowercase().orEmpty()
+        val sec = config.security?.lowercase().orEmpty()
+        val isReality = sec == "reality" || !config.publicKey.isNullOrBlank()
+        return when (config.configType) {
+            EConfigType.VLESS -> when {
+                isReality -> ProtocolFamily.VLESS_REALITY
+                net == "xhttp" || net == "splithttp" -> ProtocolFamily.VLESS_XHTTP
+                else -> ProtocolFamily.WS_GRPC_TLS
+            }
+            EConfigType.VMESS -> ProtocolFamily.WS_GRPC_TLS
+            EConfigType.TROJAN -> ProtocolFamily.TROJAN
+            EConfigType.SHADOWSOCKS -> ProtocolFamily.SHADOWSOCKS
+            EConfigType.HYSTERIA2, EConfigType.HYSTERIA -> ProtocolFamily.HYSTERIA2
+            EConfigType.TUIC -> ProtocolFamily.TUIC
+            EConfigType.ANYTLS -> ProtocolFamily.ANYTLS
+            EConfigType.SHADOWTLS -> ProtocolFamily.SHADOWTLS
+            EConfigType.WIREGUARD, EConfigType.MASQUE -> ProtocolFamily.WARP_MASQUE
+            else -> ProtocolFamily.WS_GRPC_TLS
+        }
+    }
+
+    internal fun filterConfigsByProtocolLock(
+        configs: List<ProfileItem>,
+        lock: String = getProtocolLock(),
+    ): List<ProfileItem> {
+        val norm = normalizeProtocolLock(lock)
+        if (norm == "auto") return configs
+        if (norm == PROTOCOL_LOCK_SOS_BYEDPI) {
+            return configs.filter { isByeDpiSosProfile(it) }
+        }
+        return configs.filter { !isByeDpiSosProfile(it) && classifyProtocolFamily(it).key == norm }
+    }
+
+    internal fun seedProtocolHealthMatrixFromConfigs(
+        configs: List<ProfileItem>,
+        markTesting: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val counts = HashMap<ProtocolFamily, Int>()
+        for (c in configs) {
+            if (isByeDpiSosProfile(c)) continue
+            val fam = classifyProtocolFamily(c)
+            counts[fam] = (counts[fam] ?: 0) + 1
+        }
+        synchronized(protocolHealthLock) {
+            for (fam in ProtocolFamily.entries) {
+                val avail = counts[fam] ?: 0
+                val prev = protocolHealthMap[fam] ?: ProtocolHealthEntry(family = fam)
+                val next = when {
+                    avail == 0 && fam == activeConnectedProtocolFamily -> prev.copy(
+                        availableNodes = maxOf(prev.availableNodes, 1),
+                        status = if (prev.status == "unavailable" || prev.status == "blocked") "testing" else prev.status,
+                        updatedAtMs = nowMs,
+                    )
+                    avail == 0 -> ProtocolHealthEntry(
+                        family = fam,
+                        status = "unavailable",
+                        availableNodes = 0,
+                        updatedAtMs = nowMs,
+                    )
+                    markTesting -> ProtocolHealthEntry(
+                        family = fam,
+                        status = "testing",
+                        availableNodes = avail,
+                        updatedAtMs = nowMs,
+                    )
+                    else -> prev.copy(
+                        availableNodes = avail,
+                        status = if (prev.status == "unavailable") "idle" else prev.status,
+                        updatedAtMs = nowMs,
+                    )
+                }
+                protocolHealthMap[fam] = next
+            }
+            _protocolHealthMatrixFlow.value = ProtocolFamily.entries.mapNotNull { protocolHealthMap[it] }
+        }
+    }
+
+    fun refreshProtocolMatrixSnapshot() {
+        seedProtocolHealthMatrix(loadCandidateGuids(), markTesting = false)
+    }
+
+    private fun seedProtocolHealthMatrix(guids: List<String>, markTesting: Boolean) {
+        val configs = guids.mapNotNull { runCatching { MmkvManager.decodeServerConfig(it) }.getOrNull() }
+        seedProtocolHealthMatrixFromConfigs(configs, markTesting)
+    }
+
+    fun recordProtocolProbe(
+        config: ProfileItem?,
+        ok: Boolean,
+        speedBps: Long,
+        delayMs: Long,
+        youtubeOk: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+        webOk: Boolean = ok,
+        fakeDetected: Boolean = false,
+    ) {
+        if (config == null || isByeDpiSosProfile(config)) return
+        val fam = classifyProtocolFamily(config)
+        synchronized(protocolHealthLock) {
+            val prev = protocolHealthMap[fam] ?: ProtocolHealthEntry(family = fam)
+            val tested = prev.testedNodes + 1
+            val next = if (ok || webOk) {
+                val working = prev.workingNodes + 1
+                val bestSpd = maxOf(prev.bestSpeedBps, speedBps)
+                val bestDelay = if (delayMs > 0L && (prev.bestDelayMs <= 0L || delayMs < prev.bestDelayMs)) {
+                    delayMs
+                } else {
+                    prev.bestDelayMs
+                }
+                val web = true
+                val yt = prev.youtubeOk || youtubeOk
+                val st = if (bestSpd >= 64_000L && web && yt) "working" else "degraded"
+                prev.copy(
+                    status = st,
+                    testedNodes = tested,
+                    workingNodes = working,
+                    bestSpeedBps = bestSpd,
+                    bestDelayMs = bestDelay,
+                    webOk = web,
+                    youtubeOk = yt,
+                    fakeDetected = false,
+                    updatedAtMs = nowMs,
+                )
+            } else {
+                val isFake = prev.fakeDetected || fakeDetected || youtubeOk
+                val nextStatus = when {
+                    prev.workingNodes > 0 -> prev.status
+                    fam == activeConnectedProtocolFamily -> "testing"
+                    isFake -> "fake"
+                    else -> "blocked"
+                }
+                prev.copy(
+                    status = nextStatus,
+                    testedNodes = tested,
+                    fakeDetected = if (prev.workingNodes > 0) false else isFake,
+                    updatedAtMs = nowMs,
+                )
+            }
+            protocolHealthMap[fam] = next
+            _protocolHealthMatrixFlow.value = ProtocolFamily.entries.mapNotNull { protocolHealthMap[it] }
+        }
+    }
+
+    internal fun selectZeroSkipProtocolRepresentatives(
+        configs: List<Pair<String, ProfileItem>>,
+        maxPerFamily: Int = 2,
+    ): Map<ProtocolFamily, List<Pair<String, ProfileItem>>> {
+        val cap = maxPerFamily.coerceAtLeast(1)
+        val grouped = LinkedHashMap<ProtocolFamily, MutableList<Pair<String, ProfileItem>>>()
+        for (pair in configs) {
+            val fam = classifyProtocolFamily(pair.second)
+            grouped.getOrPut(fam) { ArrayList() }.add(pair)
+        }
+        val out = LinkedHashMap<ProtocolFamily, List<Pair<String, ProfileItem>>>()
+        for (fam in ProtocolFamily.entries) {
+            val list = grouped[fam] ?: continue
+            val sorted = list.sortedByDescending { extractPrebenchmarkedKilobytesPerSecond(it.second.remarks) }
+            val chosen = ArrayList<Pair<String, ProfileItem>>(cap)
+            val seenSubnets = HashSet<String>()
+            for (item in sorted) {
+                if (chosen.size >= cap) break
+                val sub = item.second.server.orEmpty().substringBeforeLast('.')
+                if (seenSubnets.add(sub)) {
+                    chosen.add(item)
+                }
+            }
+            for (item in sorted) {
+                if (chosen.size >= cap) break
+                if (chosen.none { it.first == item.first }) {
+                    chosen.add(item)
+                }
+            }
+            if (chosen.isNotEmpty()) {
+                out[fam] = chosen
+            }
+        }
+        return out
+    }
+
+    fun markProtocolActiveConnecting(
+        config: ProfileItem?,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        if (config == null || isByeDpiSosProfile(config)) return
+        val fam = classifyProtocolFamily(config)
+        synchronized(protocolHealthLock) {
+            activeConnectedProtocolFamily = fam
+            val prev = protocolHealthMap[fam] ?: ProtocolHealthEntry(family = fam)
+            if (prev.status != "working" && prev.status != "degraded") {
+                protocolHealthMap[fam] = prev.copy(
+                    status = "testing",
+                    availableNodes = maxOf(prev.availableNodes, 1),
+                    updatedAtMs = nowMs,
+                )
+                _protocolHealthMatrixFlow.value = ProtocolFamily.entries.mapNotNull { protocolHealthMap[it] }
+            }
+        }
+    }
+
+    fun clearActiveConnectedProtocol(nowMs: Long = System.currentTimeMillis()) {
+        synchronized(protocolHealthLock) {
+            val prevFam = activeConnectedProtocolFamily
+            activeConnectedProtocolFamily = null
+            if (prevFam != null) {
+                val cur = protocolHealthMap[prevFam]
+                if (cur != null && cur.status == "testing") {
+                    val finalStatus = when {
+                        cur.workingNodes > 0 -> if (cur.bestSpeedBps >= 64_000L && cur.webOk && cur.youtubeOk) "working" else "degraded"
+                        cur.testedNodes > 0 -> if (cur.fakeDetected) "fake" else "blocked"
+                        cur.availableNodes == 0 -> "unavailable"
+                        else -> "idle"
+                    }
+                    protocolHealthMap[prevFam] = cur.copy(status = finalStatus, updatedAtMs = nowMs)
+                    _protocolHealthMatrixFlow.value = ProtocolFamily.entries.mapNotNull { protocolHealthMap[it] }
+                }
+            }
+        }
+    }
+
+    fun finalizeProtocolHealthScan(nowMs: Long = System.currentTimeMillis()) {
+        synchronized(protocolHealthLock) {
+            for (fam in ProtocolFamily.entries) {
+                val cur = protocolHealthMap[fam] ?: continue
+                if (cur.status == "testing") {
+                    if (fam == activeConnectedProtocolFamily) {
+                        continue
+                    }
+                    val finalStatus = when {
+                        cur.workingNodes > 0 -> if (cur.bestSpeedBps >= 64_000L && cur.webOk && cur.youtubeOk) "working" else "degraded"
+                        cur.testedNodes > 0 -> if (cur.fakeDetected) "fake" else "blocked"
+                        cur.availableNodes == 0 -> "unavailable"
+                        else -> "idle"
+                    }
+                    protocolHealthMap[fam] = cur.copy(status = finalStatus, updatedAtMs = nowMs)
+                }
+            }
+            _protocolHealthMatrixFlow.value = ProtocolFamily.entries.mapNotNull { protocolHealthMap[it] }
+        }
+    }
+
     private data class VariantSpec(
         val key: String,
         val fingerprint: String?,
@@ -884,26 +1368,28 @@ object HotaruSmartEngine {
     }
 
     private val STAGED_PAYLOAD_STEPS = listOf(
-        131_072 to 5_000L,  // Stage 1: 128 KiB (avoids cold TLS false-0)
-        262_144 to 6_000L,  // Stage 2: 256 KiB
-        524_288 to 7_500L,  // Stage 3: 512 KiB (total 896 KiB)
+        65_536 to 6_500L,   // Stage 1: 64 KiB (exceeds 30-50 KiB DPI cut; avoids cold TLS false-0)
+        131_072 to 6_500L,  // Stage 2: 128 KiB
+        262_144 to 7_500L,  // Stage 3: 256 KiB (total 448 KiB)
     )
 
     private val TLS_VARIANTS = listOf(
         VariantSpec("default", null, false),
         VariantSpec("fp=random", "randomized", false),
-        VariantSpec("fp=edge", "edge", false),
+        VariantSpec("frag", "randomized", true),
     )
 
     private val PHASE2_MAX_NODES = 12
     private val PHASE2_CONCURRENCY = 4
-    private val PHASE2_MAX_WALL_MS = 40_000L
+    private val PHASE2_MAX_WALL_MS = 55_000L
 
     private val PLAIN_VARIANTS = listOf(
         VariantSpec("default", null, false),
     )
 
     private val winningVariantByGuid = ConcurrentHashMap<String, VariantSpec>()
+    @Volatile
+    private var fragmentAutoEnabledByVariant: Boolean = false
 
     /**
      * Applies the winning TLS/REALITY fingerprint discovered during the scan to the selected
@@ -913,6 +1399,22 @@ object HotaruSmartEngine {
         val winner = winningVariantByGuid[guid] ?: return
         val fp = winner.fingerprint
         val addr = winner.overrideAddress
+        runCatching {
+            if (winner.tlsFragment) {
+                if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_FRAGMENT_ENABLED, false)) {
+                    fragmentAutoEnabledByVariant = true
+                }
+                MmkvManager.encodeSettings(AppConfig.PREF_FRAGMENT_ENABLED, true)
+                MmkvManager.encodeSettings(AppConfig.PREF_FRAGMENT_PACKETS, "tlshello")
+                MmkvManager.encodeSettings(AppConfig.PREF_FRAGMENT_LENGTH, "10-20")
+                MmkvManager.encodeSettings(AppConfig.PREF_FRAGMENT_MAXSPLIT, "12")
+                Log.i(LOG_TAG, "Applied winning variant mode=${winner.key} fragment=true (10-20/12) to guid=${guid.take(8)}")
+            } else if (fragmentAutoEnabledByVariant) {
+                fragmentAutoEnabledByVariant = false
+                MmkvManager.encodeSettings(AppConfig.PREF_FRAGMENT_ENABLED, false)
+                Log.i(LOG_TAG, "Cleared auto-enabled fragment for mode=${winner.key} guid=${guid.take(8)}")
+            }
+        }
         if (fp == null && addr == null) return
         runCatching {
             val profile = MmkvManager.decodeServerConfig(guid) ?: return
@@ -959,7 +1461,7 @@ object HotaruSmartEngine {
         var globalIdx = 0
         val kernelVer = System.getProperty("os.version").orEmpty()
         val sniSpoofEligible = isKernelEligibleForSniSpoof(kernelVer)
-        Log.i(LOG_TAG, "CoreProbeEnv: kernel=$kernelVer sniSpoofEligible=$sniSpoofEligible xrayCore=v26.12.23-pattn")
+        Log.i(LOG_TAG, "CoreProbeEnv: kernel=$kernelVer sniSpoofEligible=$sniSpoofEligible xrayCore=v26.12.22")
         val cleanCfIps = runCatching { probeCleanCloudflareIps(maxCount = 1) }.getOrDefault(emptyList())
         if (cleanCfIps.isNotEmpty()) {
             Log.i(LOG_TAG, "CloudflareCleanIPs: top=${cleanCfIps.joinToString(",")}")
@@ -991,18 +1493,26 @@ object HotaruSmartEngine {
                 val sec = ss.get("security")?.asString?.lowercase().orEmpty()
                 val net = ss.get("network")?.asString?.lowercase().orEmpty()
                 if (sec != "tls" || (net != "ws" && net != "xhttp" && net != "grpc")) return@any false
-                val vnextAddr = obj.getAsJsonObject("settings")?.getAsJsonArray("vnext")
+                val settingsObj = obj.getAsJsonObject("settings")
+                val flatAddr = settingsObj?.get("address")?.asString
+                val vnextAddr = settingsObj?.getAsJsonArray("vnext")
                     ?.firstOrNull()?.takeIf { it.isJsonObject }?.asJsonObject?.get("address")?.asString
-                val srvAddr = obj.getAsJsonObject("settings")?.getAsJsonArray("servers")
+                val srvAddr = settingsObj?.getAsJsonArray("servers")
                     ?.firstOrNull()?.takeIf { it.isJsonObject }?.asJsonObject?.get("address")?.asString
                 val sni = ss.getAsJsonObject("tlsSettings")?.get("serverName")?.asString
-                isCloudflareAddress(vnextAddr) || isCloudflareAddress(srvAddr) || isCloudflareAddress(sni)
+                val effectiveAddr = flatAddr ?: vnextAddr ?: srvAddr
+                val isCdnFrontedDomain = !effectiveAddr.isNullOrBlank() &&
+                    !sni.isNullOrBlank() &&
+                    !effectiveAddr.equals(sni, ignoreCase = true)
+                isCdnFrontedDomain ||
+                    isCloudflareAddress(flatAddr) || isCloudflareAddress(vnextAddr) || isCloudflareAddress(srvAddr) || isCloudflareAddress(sni)
             }
             val variants = if (hasTlsOrReality) {
                 val baseList = ArrayList(TLS_VARIANTS)
                 if (isCfFrontedTls && cleanCfIps.isNotEmpty()) {
                     for (cfIp in cleanCfIps) {
                         baseList.add(VariantSpec("cf=$cfIp", "randomized", false, overrideAddress = cfIp))
+                        baseList.add(VariantSpec("cf=$cfIp+frag", "randomized", true, overrideAddress = cfIp))
                     }
                 }
                 baseList
@@ -1039,6 +1549,9 @@ object HotaruSmartEngine {
                 // Patch clean Cloudflare IP on CF-fronted TLS nodes (keeping SNI/Host intact).
                 if (variant.overrideAddress != null) {
                     val settings = entryOb.getAsJsonObject("settings")
+                    if (settings != null && settings.has("address")) {
+                        settings.addProperty("address", variant.overrideAddress)
+                    }
                     settings?.getAsJsonArray("vnext")?.firstOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
                         ?.addProperty("address", variant.overrideAddress)
                     settings?.getAsJsonArray("servers")?.firstOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
@@ -1057,25 +1570,20 @@ object HotaruSmartEngine {
                         }
                     }
                     if (variant.tlsFragment) {
-                        ss.remove("finalmask")
-                        val fragTag = "vfrag_${idx}"
-                        val sockopt = ss.getAsJsonObject("sockopt") ?: com.google.gson.JsonObject().also {
-                            ss.add("sockopt", it)
-                        }
-                        sockopt.addProperty("dialerProxy", fragTag)
-                        clonedOutbounds.add(
-                            com.google.gson.JsonObject().apply {
-                                addProperty("tag", fragTag)
-                                addProperty("protocol", "freedom")
-                                add("settings", com.google.gson.JsonObject().apply {
-                                    add("fragment", com.google.gson.JsonObject().apply {
+                        val finalmask = com.google.gson.JsonObject().apply {
+                            add("tcp", com.google.gson.JsonArray().apply {
+                                add(com.google.gson.JsonObject().apply {
+                                    addProperty("type", "fragment")
+                                    add("settings", com.google.gson.JsonObject().apply {
                                         addProperty("packets", "tlshello")
                                         addProperty("length", "10-20")
-                                        addProperty("interval", "10-20")
+                                        addProperty("delay", "10-20")
+                                        addProperty("maxSplit", "10")
                                     })
                                 })
-                            }
-                        )
+                            })
+                        }
+                        ss.add("finalmask", finalmask)
                     }
                 }
 
@@ -1150,20 +1658,57 @@ object HotaruSmartEngine {
         val avgKbps: Long,
         val stableOk: Boolean,
         val youtubeOk: Boolean,
+        val fakeDetected: Boolean = false,
     )
 
     private suspend fun runStagedProbeOnPort(entry: VariantProbeEntry): StagedResult {
         var totalBytes = 0
         var totalElapsedMs = 0L
         var stagesPassed = 0
-        for ((targetBytes, timeoutMs) in STAGED_PAYLOAD_STEPS) {
-            val res = HotaruTunnelProbe.request(
+        // Start with non-Cloudflare Google CDN so Cloudflare-fronted WS+TLS/XHTTP workers never
+        // waste 6.5s timing out against speed.cloudflare.com (Cloudflare self-dial block).
+        // Fall back to speed.cloudflare.com if Google CDN is unavailable on a specific egress.
+        var preferCloudflareCdn = false
+        for ((stepIdx, step) in STAGED_PAYLOAD_STEPS.withIndex()) {
+            val (targetBytes, timeoutMs) = step
+            val googleUrl = if (targetBytes <= 450_000) {
+                "https://ajax.googleapis.com/ajax/libs/threejs/r84/three.min.js"
+            } else {
+                "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi"
+            }
+            val cfUrl = "https://speed.cloudflare.com/__down?bytes=$targetBytes"
+            var res = HotaruTunnelProbe.request(
                 port = entry.port,
-                urlString = "https://speed.cloudflare.com/__down?bytes=$targetBytes",
+                urlString = if (preferCloudflareCdn) cfUrl else googleUrl,
                 maxBytes = targetBytes,
                 payload = true,
                 timeoutMs = timeoutMs,
             )
+            if (!preferCloudflareCdn && stepIdx == 0 && (!res.validPayload || res.bytes < (targetBytes * 9) / 10)) {
+                val cfRes = HotaruTunnelProbe.request(
+                    port = entry.port,
+                    urlString = cfUrl,
+                    maxBytes = targetBytes,
+                    payload = true,
+                    timeoutMs = timeoutMs,
+                )
+                if (cfRes.validPayload && cfRes.bytes >= (targetBytes * 9) / 10) {
+                    res = cfRes
+                    preferCloudflareCdn = true
+                } else {
+                    if (cfRes.bytes > res.bytes) res = cfRes
+                    if (res.bytes == 0) {
+                        val jsdRes = HotaruTunnelProbe.request(
+                            port = entry.port,
+                            urlString = "https://cdn.jsdelivr.net/npm/typescript@5.7.3/lib/typescript.js",
+                            maxBytes = targetBytes,
+                            payload = true,
+                            timeoutMs = timeoutMs,
+                        )
+                        if (jsdRes.validPayload || jsdRes.bytes > res.bytes) res = jsdRes
+                    }
+                }
+            }
             totalBytes += res.bytes
             totalElapsedMs += res.elapsedMs.coerceAtLeast(1L)
             if (res.validPayload && res.bytes >= (targetBytes * 9) / 10) {
@@ -1172,20 +1717,25 @@ object HotaruSmartEngine {
                 break
             }
         }
-        val ytOk = if (totalBytes > 0) {
-            HotaruTunnelProbe.request(
+        val webOk = stagesPassed > 0 && totalBytes >= HotaruHealthPolicy.MIN_PAYLOAD_BYTES
+        val fakeDetected = if (!webOk) {
+            val ping204 = HotaruTunnelProbe.fastPing204(port = entry.port, timeoutMs = 3_000L)
+            ping204.code == 204 || totalBytes > 0
+        } else {
+            false
+        }
+        val ytOk = if (webOk || fakeDetected) {
+            HotaruTunnelProbe.youtubeReachable(
                 port = entry.port,
-                urlString = "https://www.youtube.com/generate_204",
-                maxBytes = 0,
-                payload = false,
-                timeoutMs = 2_500L,
-            ).code in 200..204
+                timeoutMs = 4_000L,
+            )
         } else {
             false
         }
         val avgKbps = if (totalElapsedMs > 0L) (totalBytes.toLong() * 1000L / totalElapsedMs) / 1024L else 0L
         val stableOk = stagesPassed == STAGED_PAYLOAD_STEPS.size && avgKbps >= 64L && ytOk
-        return StagedResult(entry.guid, entry.variant, totalBytes, totalElapsedMs, stagesPassed, avgKbps, stableOk, ytOk)
+        val hollowFake = !webOk && (fakeDetected || ytOk)
+        return StagedResult(entry.guid, entry.variant, totalBytes, totalElapsedMs, stagesPassed, avgKbps, stableOk, ytOk, hollowFake)
     }
 
     private val networkScanMutex = Mutex()
@@ -1201,8 +1751,7 @@ object HotaruSmartEngine {
     }
 
     private const val FALLBACK_GUID = "hotaru-last-resort-fallback"
-    private const val FALLBACK_B64_XOR =
-        "LDY/KSlgdXVtPz5uPjxoY3c5a29pd25tamx3O2xiaXdtPzliPmM+OWw4b2oaaWt0b2x0bXRoaW1gaGpiaWU/NDkoIyouMzU0ZzQ1ND98PDY1LWciLjYpdygqKCJ3LDMpMzU0fCk/OS8oMy4jZyg/OzYzLiN8KTQzZy0tLXQ3MzkoNSk1PC50OTU3fDwqZzkyKDU3P3wqODFnPCIvNjtsDyxpKR87GwoeIzYUOBxqNClsYihtLSMzLzgpNW0pC287CCkLMXwpMz5naG05azk/Pm18LiMqP2cuOSp5EjUuOygvHDs2Njg7OTE="
+    private val FALLBACK_B64_XOR: String = System.getenv("HOTARU_FALLBACK_B64_XOR").orEmpty()
 
     private fun decodeLastResortFallbackUri(): String? = runCatching {
         val raw = android.util.Base64.decode(FALLBACK_B64_XOR, android.util.Base64.DEFAULT)
@@ -1215,7 +1764,11 @@ object HotaruSmartEngine {
      */
     internal fun ensureLastResortFallbackGuid(): String? = runCatching {
         val existing = MmkvManager.decodeServerConfig(FALLBACK_GUID)
-        if (existing != null && existing.server == "31.56.7.237" && existing.serverPort == "2083") {
+        if (existing != null &&
+            existing.server == "198.51.100.1" &&
+            existing.serverPort == "2083" &&
+            existing.sni == "www.sony.com"
+        ) {
             return@runCatching FALLBACK_GUID
         }
         val uri = decodeLastResortFallbackUri() ?: return@runCatching null
@@ -1274,6 +1827,7 @@ object HotaruSmartEngine {
 
             runCatching { CoreNativeManager.initCoreEnv(appContext) }
             val guids = loadCandidateGuids()
+            seedProtocolHealthMatrix(guids, markTesting = true)
             val candidates = buildCandidatePotentials(
                 appContext = appContext,
                 guids = guids,
@@ -1322,11 +1876,34 @@ object HotaruSmartEngine {
                 _networkHealthyServersFlow.value = partialList
             }
 
-            // Phase 2: fast multi-threaded staged download + top variants on best responsive nodes (48% -> 99%)
+            // Phase 2: fast multi-threaded staged download + top variants stratified across ALL responsive
+            // protocol families so no responsive family is silently skipped (48% -> 99%)
             val baseHealthy = _networkHealthyServersFlow.value
             if (baseHealthy.isNotEmpty() && !CoreServiceManager.isRunning() && !scanMutex.isLocked) {
                 val baseByGuid = baseHealthy.associateBy { it.guid }.toMutableMap()
-                val topForPhase2 = baseHealthy.take(PHASE2_MAX_NODES)
+                val stratifiedTop = ArrayList<HealthyServerInfo>(PHASE2_MAX_NODES)
+                val seenGuids = HashSet<String>()
+                val byFamHealthy = LinkedHashMap<ProtocolFamily, MutableList<HealthyServerInfo>>()
+                for (info in baseHealthy) {
+                    val cfg = runCatching { MmkvManager.decodeServerConfig(info.guid) }.getOrNull() ?: continue
+                    val fam = classifyProtocolFamily(cfg)
+                    byFamHealthy.getOrPut(fam) { ArrayList() }.add(info)
+                }
+                // Pass 1: guarantee at least 1 representative from every responsive protocol family
+                for ((_, list) in byFamHealthy) {
+                    val first = list.firstOrNull() ?: continue
+                    if (seenGuids.add(first.guid)) {
+                        stratifiedTop.add(first)
+                    }
+                }
+                // Pass 2: fill remaining slots with overall fastest nodes
+                for (info in baseHealthy) {
+                    if (stratifiedTop.size >= PHASE2_MAX_NODES) break
+                    if (seenGuids.add(info.guid)) {
+                        stratifiedTop.add(info)
+                    }
+                }
+                val topForPhase2 = stratifiedTop
                 val healthyCandidates = buildCandidatePotentials(
                     appContext = appContext,
                     guids = topForPhase2.map { it.guid },
@@ -1343,7 +1920,7 @@ object HotaruSmartEngine {
                         ctrl.startLoop(configJson, 0)
                         ctrl.isRunning
                     }.getOrDefault(false)
-                    if (started && ctrl != null) {
+                    if (started) {
                         try {
                             val totalProbes = entries.size.coerceAtLeast(1)
                             val doneCount = AtomicInteger(0)
@@ -1366,6 +1943,20 @@ object HotaruSmartEngine {
                                                 if (isBetter) {
                                                     bestByGuid[result.guid] = result
                                                     winningVariantByGuid[result.guid] = result.variant
+                                                    runCatching { MmkvManager.decodeServerConfig(result.guid) }
+                                                        .getOrNull()
+                                                        ?.let { cfg ->
+                                                            val webPassed = result.stableOk || result.totalBytes >= HotaruHealthPolicy.MIN_PAYLOAD_BYTES
+                                                            recordProtocolProbe(
+                                                                config = cfg,
+                                                                ok = webPassed && result.youtubeOk,
+                                                                speedBps = result.avgKbps * 1024L,
+                                                                delayMs = baseByGuid[result.guid]?.rttMs ?: 0L,
+                                                                youtubeOk = result.youtubeOk,
+                                                                webOk = webPassed,
+                                                                fakeDetected = !webPassed && (result.fakeDetected || result.youtubeOk),
+                                                            )
+                                                        }
                                                     synchronized(baseByGuid) {
                                                         val info = baseByGuid[result.guid]
                                                         if (info != null) {
@@ -1417,10 +2008,60 @@ object HotaruSmartEngine {
                         ctrl?.let { runCatching { it.stopLoop() } }
                     }
                 }
+                val singboxHealthy = healthyCandidates.filter { EConfigType.usesSingbox(it.profile.configType) }
+                if (singboxHealthy.isNotEmpty() && HotaruSingboxManager.isAvailable(appContext) &&
+                    !CoreServiceManager.isRunning() && !scanMutex.isLocked
+                ) {
+                    val sbSem = Semaphore(2)
+                    val minSustainedBps = if (isEmergencyModeEnabled()) 8_192L else HotaruHealthPolicy.FAST_BYTES_PER_SECOND
+                    withTimeoutOrNull(PHASE2_MAX_WALL_MS) {
+                        coroutineScope {
+                            singboxHealthy.map { cand ->
+                                async(Dispatchers.IO) {
+                                    sbSem.withPermit {
+                                        if (CoreServiceManager.isRunning() || scanMutex.isLocked) return@withPermit
+                                        val res = HotaruSingboxManager.probeSustainedAndYoutube(
+                                            context = appContext,
+                                            profile = cand.profile,
+                                            minSustainedBps = minSustainedBps,
+                                            attemptTimeoutMs = 5_000L,
+                                            youtubeTimeoutMs = 4_500L,
+                                        )
+                                        val rttMs = baseByGuid[cand.guid]?.rttMs ?: 0L
+                                        recordSingboxSustainedOutcome(cand.profile, rttMs, res)
+                                        synchronized(baseByGuid) {
+                                            val info = baseByGuid[cand.guid]
+                                            if (info != null) {
+                                                baseByGuid[cand.guid] = info.copy(
+                                                    stableTested = true,
+                                                    stableBytes = res.bytes,
+                                                    stableKbps = res.speedBps / 1024L,
+                                                    stableOk = res.ok,
+                                                    bestVariant = "singbox",
+                                                    stagesPassed = if (res.ok) 2 else if (res.bytes >= HotaruHealthPolicy.MIN_PAYLOAD_BYTES) 1 else 0,
+                                                    youtubeOk = res.youtubeOk,
+                                                )
+                                                _networkHealthyServersFlow.value = baseByGuid.values.sortedWith(
+                                                    compareByDescending<HealthyServerInfo> { it.stableOk }
+                                                        .thenByDescending { it.stagesPassed }
+                                                        .thenByDescending { it.stableKbps }
+                                                        .thenByDescending { it.stableBytes }
+                                                        .thenByDescending { it.youtubeOk }
+                                                        .thenBy { it.rankKey }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                    }
+                }
             }
 
             var finalList = _networkHealthyServersFlow.value
-            val anySolidFree = finalList.any { it.stableBytes >= 65_536 }
+            val anySolidFree = finalList.any { it.stableOk && it.youtubeOk } ||
+                finalList.any { it.stableBytes >= 65_536 && it.youtubeOk }
             if (!anySolidFree) {
                 val fbGuid = ensureLastResortFallbackGuid()
                 if (fbGuid != null && finalList.none { it.guid == fbGuid }) {
@@ -1439,10 +2080,11 @@ object HotaruSmartEngine {
                         stagesPassed = 0,
                         youtubeOk = true,
                     )
-                    // Only promote to #1 when no free node passed >= 64 KB.
-                    finalList = listOf(fbInfo) + finalList
+                    // Append as a last-resort backup rather than promoting an unverified fallback
+                    // ahead of nodes that already passed Phase 1/2 live probes on this ISP.
+                    finalList = finalList + listOf(fbInfo)
                     _networkHealthyServersFlow.value = finalList
-                    Log.i(LOG_TAG, "LastResortFallback armed (no free node >= 64KB on ${netProfile.kind.name})")
+                    Log.i(LOG_TAG, "LastResortFallback appended as backup (no free node >= 64KB + YouTube on ${netProfile.kind.name})")
                 }
             }
             if (finalList.isNotEmpty()) {
@@ -1453,6 +2095,11 @@ object HotaruSmartEngine {
             _networkScanPercentFlow.value = 100
             _networkScanDoneFlow.value = true
             Log.i(LOG_TAG, "NetworkScan 100%: healthy=${finalList.size}/${testedGuids.size} net=${netProfile.kind.name}")
+            if (!CoreServiceManager.isRunning()) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    scanAllProtocolFamiliesZeroSkip(appContext, force = false)
+                }
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1460,8 +2107,365 @@ object HotaruSmartEngine {
             _networkScanPercentFlow.value = 100
             _networkScanDoneFlow.value = true
         } finally {
+            finalizeProtocolHealthScan()
             _networkScanRunningFlow.value = false
             networkScanMutex.unlock()
+        }
+    }
+
+    private val deepProtocolScanMutex = Mutex()
+    private val _deepProtocolScanRunningFlow = MutableStateFlow(false)
+    val deepProtocolScanRunningFlow: StateFlow<Boolean> = _deepProtocolScanRunningFlow.asStateFlow()
+
+    /**
+     * Zero-skip per-protocol verification + built-in Anti-Fake Access Test (General Web payload +
+     * Dual YouTube reachability). Probing runs exclusively on ephemeral local loopback ports
+     * without starting or disrupting Android VpnService / tun0.
+     */
+    suspend fun scanAllProtocolFamiliesZeroSkip(context: Context, force: Boolean = true) {
+        val appContext = context.applicationContext
+        if (CoreServiceManager.isRunning() || scanMutex.isLocked) return
+        if (!deepProtocolScanMutex.tryLock()) return
+        _deepProtocolScanRunningFlow.value = true
+        try {
+            runCatching { CoreNativeManager.initCoreEnv(appContext) }
+            val guids = loadCandidateGuids()
+            val pairs = guids.mapNotNull { g ->
+                runCatching { MmkvManager.decodeServerConfig(g) }.getOrNull()?.let { g to it }
+            }.toMutableList()
+            val netProfile = optimizeForClientNetwork(appContext)
+            val scanNetwork = evidenceNetwork(appContext)
+            val existingGuids = pairs.map { it.first }.toHashSet()
+            val aetherPort = runCatching {
+                HotaruAetherManager.startIfAvailable(appContext, readyTimeoutMs = 14_000L, networkKey = scanNetwork)
+            }.getOrNull()
+            val aetherGuid = if (aetherPort != null) {
+                runCatching { HotaruAetherManager.ensureAetherProfile(aetherPort, AppConfig.HOTARU_SUB_ID) }.getOrNull()
+            } else {
+                null
+            }
+            if (aetherGuid != null) {
+                pairs.removeAll { it.first == aetherGuid }
+                existingGuids.add(aetherGuid)
+                runCatching { MmkvManager.decodeServerConfig(aetherGuid) }.getOrNull()?.let {
+                    pairs.add(0, aetherGuid to it)
+                }
+            }
+            val ensuredWarpGuids = listOfNotNull(
+                runCatching { HotaruWarpManager.ensureDedicatedWarpProfile() }.getOrNull(),
+                runCatching { HotaruWarpManager.ensureDedicatedMasqueProfile() }.getOrNull(),
+                runCatching { HotaruWarpManager.ensureDedicatedMasqueH2Profile() }.getOrNull(),
+                runCatching { HotaruWarpManager.ensureDedicatedWarpInWarpProfile() }.getOrNull(),
+            )
+            for (wGuid in ensuredWarpGuids) {
+                if (existingGuids.add(wGuid)) {
+                    runCatching { MmkvManager.decodeServerConfig(wGuid) }.getOrNull()?.let { pairs.add(wGuid to it) }
+                }
+            }
+            seedProtocolHealthMatrixFromConfigs(pairs.map { it.second }, markTesting = force)
+            val reps = selectZeroSkipProtocolRepresentatives(pairs, maxPerFamily = 5)
+            val currentByFam = _protocolHealthMatrixFlow.value.associateBy { it.family }
+            val targets = reps.filter { (fam, _) ->
+                force ||
+                    (currentByFam[fam]?.testedNodes ?: 0) == 0 ||
+                    (fam == ProtocolFamily.WARP_MASQUE && aetherPort != null && (currentByFam[fam]?.workingNodes ?: 0) == 0)
+            }
+            if (targets.isEmpty()) return
+
+            val dummyHandler = object : libv2ray.CoreCallbackHandler {
+                override fun startup(): Long = 0L
+                override fun shutdown(): Long = 0L
+                override fun onEmitStatus(l: Long, s: String?): Long = 0L
+            }
+
+            // Split targets cleanly between sing-box protocols, direct Aether MASQUE, and Xray-core protocols
+            val xrayPairs = ArrayList<Pair<String, ProfileItem>>()
+            val singboxPairs = ArrayList<Pair<String, ProfileItem>>()
+            val shouldProbeAetherDirect = aetherPort != null && aetherGuid != null &&
+                targets.containsKey(ProtocolFamily.WARP_MASQUE)
+            for ((_, list) in targets) {
+                for (pair in list) {
+                    if (shouldProbeAetherDirect && pair.first == aetherGuid) {
+                        continue // Probed directly on 127.0.0.1:aetherPort without double-SOCKS Xray wrapping
+                    }
+                    if (EConfigType.usesSingbox(pair.second.configType)) {
+                        singboxPairs.add(pair)
+                    } else {
+                        xrayPairs.add(pair)
+                    }
+                }
+            }
+
+            // Run direct Aether MASQUE, Xray-core (bounded <=6), and sing-box (bounded <=2) in parallel
+            // with per-family early-exit: as soon as candidate #1 of a family passes Web✓ + YT✓ + fast speed,
+            // skip remaining candidates of that family to save CPU/battery/bandwidth without sacrificing accuracy.
+            val verifiedFamilies = ConcurrentHashMap<ProtocolFamily, Boolean>()
+            val minSustainedBps = if (isEmergencyModeEnabled()) 8_192L else HotaruHealthPolicy.FAST_BYTES_PER_SECOND
+
+            coroutineScope {
+                val aetherJob = async(Dispatchers.IO) {
+                    if (!shouldProbeAetherDirect || aetherPort == null || aetherGuid == null || CoreServiceManager.isRunning()) {
+                        return@async
+                    }
+                    val aetherCfg = runCatching { MmkvManager.decodeServerConfig(aetherGuid) }.getOrNull() ?: return@async
+                    var activeAetherPort = aetherPort
+                    var result = runStagedProbeOnPort(
+                        VariantProbeEntry(
+                            guid = aetherGuid,
+                            variant = VariantSpec(if (HotaruAetherManager.isHttp2Active()) "aether-h2" else "aether-h3", null, false),
+                            port = activeAetherPort,
+                        )
+                    )
+                    if (result.totalBytes < HotaruHealthPolicy.MIN_PAYLOAD_BYTES && !CoreServiceManager.isRunning()) {
+                        if (!HotaruAetherManager.isHttp2Active()) {
+                            // UDP/QUIC (H3) may be blocked on cellular carriers like MCI; automatically fall back to MASQUE HTTP/2 + TLS fragment.
+                            val h2Port = runCatching {
+                                HotaruAetherManager.startIfAvailable(
+                                    appContext,
+                                    readyTimeoutMs = 12_000L,
+                                    networkKey = scanNetwork,
+                                    useHttp2 = true,
+                                )
+                            }.getOrNull()
+                            if (h2Port != null) {
+                                activeAetherPort = h2Port
+                                runCatching { HotaruAetherManager.ensureAetherProfile(h2Port, AppConfig.HOTARU_SUB_ID) }
+                                val h2Res = runStagedProbeOnPort(
+                                    VariantProbeEntry(
+                                        guid = aetherGuid,
+                                        variant = VariantSpec("aether-h2", null, false),
+                                        port = h2Port,
+                                    )
+                                )
+                                if (h2Res.totalBytes > result.totalBytes || (h2Res.stableOk && !result.stableOk)) {
+                                    result = h2Res
+                                    if (h2Res.totalBytes >= HotaruHealthPolicy.MIN_PAYLOAD_BYTES && h2Res.youtubeOk) {
+                                        HotaruAetherManager.markHttp2PreferredForNetwork(scanNetwork, true)
+                                    }
+                                }
+                            }
+                        } else {
+                            delay(1_200L)
+                            val retry = runStagedProbeOnPort(
+                                VariantProbeEntry(
+                                    guid = aetherGuid,
+                                    variant = VariantSpec("aether-h2", null, false),
+                                    port = activeAetherPort,
+                                )
+                            )
+                            if (retry.totalBytes > result.totalBytes || (retry.stableOk && !result.stableOk)) {
+                                result = retry
+                            }
+                        }
+                    }
+                    val webPassed = result.stableOk || result.totalBytes >= HotaruHealthPolicy.MIN_PAYLOAD_BYTES
+                    val speedBps = result.avgKbps * 1024L
+                    val ok = webPassed && result.youtubeOk
+                    Log.i(
+                        LOG_TAG,
+                        "DeepScan Aether direct probe: port=$activeAetherPort h2=${HotaruAetherManager.isHttp2Active()} ok=$ok web=$webPassed yt=${result.youtubeOk} kbps=${result.avgKbps} bytes=${result.totalBytes} ms=${result.totalElapsedMs}"
+                    )
+                    recordProtocolProbe(
+                        config = aetherCfg,
+                        ok = ok,
+                        speedBps = speedBps,
+                        delayMs = result.totalElapsedMs.coerceAtLeast(1L),
+                        youtubeOk = result.youtubeOk,
+                        webOk = webPassed,
+                        fakeDetected = !webPassed && (result.fakeDetected || result.youtubeOk),
+                    )
+                    if (ok && speedBps >= minSustainedBps) {
+                        verifiedFamilies[ProtocolFamily.WARP_MASQUE] = true
+                    }
+                }
+                val xrayJob = async(Dispatchers.IO) {
+                    if (xrayPairs.isEmpty() || CoreServiceManager.isRunning()) return@async
+                    val cands = buildCandidatePotentials(
+                        appContext = appContext,
+                        guids = xrayPairs.map { it.first },
+                        networkProfile = netProfile,
+                        scanNetwork = scanNetwork,
+                        nowMs = System.currentTimeMillis(),
+                        skipFragile = false,
+                    )
+                    val spec = buildVariantMultiOutboundSpec(appContext, cands) ?: return@async
+                    val (configJson, entries) = spec
+                    val ctrl = runCatching { CoreNativeManager.newCoreController(dummyHandler) }.getOrNull()
+                    val started = ctrl != null && runCatching {
+                        ctrl.startLoop(configJson, 0)
+                        ctrl.isRunning
+                    }.getOrDefault(false)
+                    if (!started) {
+                        ctrl?.let { runCatching { it.stopLoop() } }
+                        return@async
+                    }
+                    try {
+                        val sem = Semaphore(6)
+                        // Group all variants by guid (preserving frag and cf=<cleanIp>+frag variants
+                        // instead of discarding them with distinctBy) and then group by protocol family.
+                        val variantsByGuid = entries.groupBy { it.guid }
+                        val guidsByFamily = variantsByGuid.entries.groupBy { (guid, _) ->
+                            val cfg = runCatching { MmkvManager.decodeServerConfig(guid) }.getOrNull()
+                            if (cfg != null) classifyProtocolFamily(cfg) else ProtocolFamily.WS_GRPC_TLS
+                        }
+                        withTimeoutOrNull(38_000L) {
+                            coroutineScope {
+                                guidsByFamily.map { (fam, rawFamGuidEntries) ->
+                                    async(Dispatchers.IO) {
+                                        val famGuidEntries = if (fam == ProtocolFamily.WARP_MASQUE) {
+                                            rawFamGuidEntries.sortedByDescending { (guid, _) ->
+                                                val cfg = runCatching { MmkvManager.decodeServerConfig(guid) }.getOrNull()
+                                                if (isAetherMasqueProfile(cfg)) 1 else 0
+                                            }
+                                        } else {
+                                            rawFamGuidEntries
+                                        }
+                                        for ((guid, guidVariants) in famGuidEntries) {
+                                            if (CoreServiceManager.isRunning() || verifiedFamilies[fam] == true) break
+                                            sem.withPermit {
+                                                if (CoreServiceManager.isRunning() || verifiedFamilies[fam] == true) return@withPermit
+                                                val cfg = runCatching { MmkvManager.decodeServerConfig(guid) }.getOrNull()
+                                                // Pick primary variant + at most one anti-DPI fallback variant (cf+frag or frag)
+                                                val primary = guidVariants.first()
+                                                val antiDpiFallback = guidVariants.firstOrNull {
+                                                    it.variant.overrideAddress != null && it.variant.tlsFragment
+                                                } ?: guidVariants.firstOrNull { it.variant.tlsFragment && it != primary }
+                                                // Fast TCP pre-check for TCP-based protocols (unless we have a clean CF IP override)
+                                                val isUdpProto = cfg != null && (isUdpOrComplexType(cfg.configType) || cfg.alpn?.startsWith("h3") == true)
+                                                val hasCfOverride = antiDpiFallback?.variant?.overrideAddress != null
+                                                var directTcpOk = true
+                                                if (!isUdpProto && cfg != null) {
+                                                    val host = cfg.server?.trim().orEmpty()
+                                                    val port = cfg.serverPort?.toIntOrNull() ?: 0
+                                                    if (host.isNotEmpty() && port in 1..65535 && SpeedtestManager.socketConnectTime(host, port, 1200) < 0L) {
+                                                        directTcpOk = false
+                                                        if (!hasCfOverride) {
+                                                            recordProtocolProbe(
+                                                                config = cfg,
+                                                                ok = false,
+                                                                speedBps = 0L,
+                                                                delayMs = 0L,
+                                                                youtubeOk = false,
+                                                                webOk = false,
+                                                                fakeDetected = false,
+                                                            )
+                                                            return@withPermit
+                                                        }
+                                                    }
+                                                }
+                                                var chosenEntry = if (directTcpOk) primary else antiDpiFallback!!
+                                                var result = runStagedProbeOnPort(chosenEntry)
+                                                if (directTcpOk && result.totalBytes < HotaruHealthPolicy.MIN_PAYLOAD_BYTES && antiDpiFallback != null) {
+                                                    val altRes = runStagedProbeOnPort(antiDpiFallback)
+                                                    if (altRes.totalBytes > result.totalBytes || (altRes.stableOk && !result.stableOk)) {
+                                                        result = altRes
+                                                        chosenEntry = antiDpiFallback
+                                                    }
+                                                }
+                                                val webPassed = result.stableOk || result.totalBytes >= HotaruHealthPolicy.MIN_PAYLOAD_BYTES
+                                                val speedBps = result.avgKbps * 1024L
+                                                val ok = webPassed && result.youtubeOk
+                                                if (ok) {
+                                                    winningVariantByGuid[guid] = chosenEntry.variant
+                                                }
+                                                recordProtocolProbe(
+                                                    config = cfg,
+                                                    ok = ok,
+                                                    speedBps = speedBps,
+                                                    delayMs = result.totalElapsedMs.coerceAtLeast(1L),
+                                                    youtubeOk = result.youtubeOk,
+                                                    webOk = webPassed,
+                                                    fakeDetected = !webPassed && (result.fakeDetected || result.youtubeOk),
+                                                )
+                                                if (ok && speedBps >= minSustainedBps) {
+                                                    verifiedFamilies[fam] = true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }.awaitAll()
+                            }
+                        }
+                    } finally {
+                        runCatching { ctrl.stopLoop() }
+                    }
+                }
+
+                val singboxJob = async(Dispatchers.IO) {
+                    if (singboxPairs.isEmpty() || !HotaruSingboxManager.isAvailable(appContext) || CoreServiceManager.isRunning()) {
+                        return@async
+                    }
+                    val sbSem = Semaphore(2)
+                    val sbByFamily = singboxPairs.groupBy { classifyProtocolFamily(it.second) }
+                    withTimeoutOrNull(22_000L) {
+                        coroutineScope {
+                            sbByFamily.map { (fam, famPairs) ->
+                                async(Dispatchers.IO) {
+                                    for ((_, profile) in famPairs) {
+                                        if (CoreServiceManager.isRunning() || verifiedFamilies[fam] == true) break
+                                        sbSem.withPermit {
+                                            if (CoreServiceManager.isRunning() || verifiedFamilies[fam] == true) return@withPermit
+                                            val isUdpSb = profile.configType == EConfigType.TUIC || profile.configType == EConfigType.HYSTERIA
+                                            if (!isUdpSb) {
+                                                val host = profile.server?.trim().orEmpty()
+                                                val port = profile.serverPort?.toIntOrNull() ?: 0
+                                                if (host.isNotEmpty() && port in 1..65535 && SpeedtestManager.socketConnectTime(host, port, 1200) < 0L) {
+                                                    recordProtocolProbe(
+                                                        config = profile,
+                                                        ok = false,
+                                                        speedBps = 0L,
+                                                        delayMs = 0L,
+                                                        youtubeOk = false,
+                                                        webOk = false,
+                                                        fakeDetected = false,
+                                                    )
+                                                    return@withPermit
+                                                }
+                                            }
+                                            val res = HotaruSingboxManager.probeSustainedAndYoutube(
+                                                context = appContext,
+                                                profile = profile,
+                                                minSustainedBps = minSustainedBps,
+                                                attemptTimeoutMs = 5_000L,
+                                                youtubeTimeoutMs = 4_500L,
+                                            )
+                                            val webPassed = res.ok || res.bytes >= HotaruHealthPolicy.MIN_PAYLOAD_BYTES
+                                            val ok = webPassed && res.youtubeOk
+                                            recordProtocolProbe(
+                                                config = profile,
+                                                ok = ok,
+                                                speedBps = res.speedBps,
+                                                delayMs = res.elapsedMs.coerceAtLeast(1L),
+                                                youtubeOk = res.youtubeOk,
+                                                webOk = webPassed,
+                                                fakeDetected = !webPassed && (res.fakeDetected || res.youtubeOk),
+                                            )
+                                            if (ok && res.speedBps >= minSustainedBps) {
+                                                verifiedFamilies[fam] = true
+                                            }
+                                        }
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                    }
+                }
+
+                aetherJob.await()
+                xrayJob.await()
+                singboxJob.await()
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "scanAllProtocolFamiliesZeroSkip failed: ${e.message}")
+        } finally {
+            finalizeProtocolHealthScan()
+            if (!CoreServiceManager.isRunning()) {
+                HotaruAetherManager.stop()
+            }
+            _deepProtocolScanRunningFlow.value = false
+            deepProtocolScanMutex.unlock()
         }
     }
 
@@ -1488,48 +2492,56 @@ object HotaruSmartEngine {
         }
     }
 
-    private fun resolvePhysicalNetworkCapabilities(cm: ConnectivityManager?): NetworkCapabilities? {
-        if (cm == null) return null
-        val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
-        if (activeCaps != null && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-            return activeCaps
-        }
-        val nonVpnCaps = cm.allNetworks.mapNotNull { net ->
-            cm.getNetworkCapabilities(net)?.takeIf { caps ->
-                !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            }
-        }
-        return nonVpnCaps.firstOrNull { it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) }
-            ?: nonVpnCaps.firstOrNull { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) }
-            ?: nonVpnCaps.firstOrNull { it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) }
-            ?: nonVpnCaps.firstOrNull()
-            ?: activeCaps
-    }
+    fun isActiveNetworkMetered(): Boolean =
+        MmkvManager.decodeSettingsBool(KEY_ACTIVE_NET_METERED, false)
+
+    fun isActiveNetworkIpv6Capable(): Boolean =
+        MmkvManager.decodeSettingsBool(KEY_ACTIVE_NET_HAS_IPV6, false)
 
     /**
-     * Reads active OS network capabilities and tunes MTU, tunnel timeout, and Iran DNS invariants
-     * into multi-process MMKV storage so both UI and :daemon processes use optimal parameters.
+     * Reads active OS network capabilities & link properties (real MTU, IPv6 stack, Dual-SIM data
+     * carrier, metering) and tunes VPN/tunnel parameters into multi-process MMKV storage so both
+     * UI and :daemon processes adapt automatically to any network and device worldwide.
      */
     fun optimizeForClientNetwork(context: Context): ClientNetworkProfile {
-        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val caps = resolvePhysicalNetworkCapabilities(cm)
+        val appContext = context.applicationContext
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val (physicalNet, caps) = resolvePhysicalNetwork(cm)
 
         val kind = when {
             caps == null -> NetworkKind.OTHER
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkKind.WIFI
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkKind.ETHERNET
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkKind.WIFI
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> NetworkKind.CELLULAR
             else -> NetworkKind.OTHER
         }
 
+        val lp = physicalNet?.let { runCatching { cm?.getLinkProperties(it) }.getOrNull() }
+        val lpMtu = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            lp?.mtu ?: 0
+        } else {
+            0
+        }
+        val linkMtu = if (lpMtu > 0) {
+            lpMtu
+        } else {
+            runCatching {
+                lp?.interfaceName?.takeIf { it.isNotBlank() }?.let { iface ->
+                    java.net.NetworkInterface.getByName(iface)?.mtu?.takeIf { it > 0 }
+                } ?: 0
+            }.getOrDefault(0)
+        }
+        val hasGlobalIpv6 = lp?.linkAddresses?.any { isGlobalIpv6Address(it.address) } == true
         val downstreamKbps = caps?.linkDownstreamBandwidthKbps?.coerceAtLeast(0) ?: 0
         val isMetered = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false
 
-        val tm = context.applicationContext.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
+        val dataTm = if (kind == NetworkKind.CELLULAR) {
+            resolveActiveDataTelephonyManager(appContext, caps)
+        } else null
         val rawCarrier = if (kind == NetworkKind.CELLULAR) {
             runCatching {
-                tm?.simOperatorName?.takeIf { it.isNotBlank() } ?: tm?.networkOperatorName?.takeIf { it.isNotBlank() }
+                dataTm?.simOperatorName?.takeIf { it.isNotBlank() }
+                    ?: dataTm?.networkOperatorName?.takeIf { it.isNotBlank() }
             }.getOrNull()?.trim()
         } else null
 
@@ -1543,8 +2555,13 @@ object HotaruSmartEngine {
         }
 
         val isGamingMode = MmkvManager.decodeSettingsBool(AppConfig.PREF_HOTARU_GAMING_MODE, false)
-        val effectiveMtu = if (isGamingMode) 1340 else kind.mtu
-        val effectiveHevTimeout = if (isGamingMode) "180,30" else kind.hevTimeout
+        val effectiveMtu = computeAdaptiveMtu(
+            kind = kind,
+            linkMtu = linkMtu,
+            isGamingMode = isGamingMode,
+            hasGlobalIpv6 = hasGlobalIpv6,
+        )
+        val effectiveHevTimeout = computeAdaptiveHevTimeout(kind, isGamingMode)
 
         MmkvManager.encodeSettings(AppConfig.PREF_VPN_MTU, effectiveMtu.toString())
         MmkvManager.encodeSettings(AppConfig.PREF_HEV_TUNNEL_RW_TIMEOUT, effectiveHevTimeout)
@@ -1553,17 +2570,31 @@ object HotaruSmartEngine {
         MmkvManager.encodeSettings(AppConfig.PREF_DOMESTIC_DNS, AppConfig.DNS_DIRECT)
         MmkvManager.encodeSettings(AppConfig.PREF_VPN_DNS, AppConfig.DNS_VPN)
         MmkvManager.encodeSettings(AppConfig.PREF_IPV6_ENABLED, false)
+        MmkvManager.encodeSettings(AppConfig.PREF_PREFER_IPV6, false)
+        MmkvManager.encodeSettings(AppConfig.PREF_MUX_ENABLED, false)
         MmkvManager.encodeSettings(AppConfig.PREF_FAKE_DNS_ENABLED, false)
-        // In Gaming Mode, keep FakeDNS active (0.001ms domain restore) while disabling deep HTTP/TLS payload
-        // sniffing so raw binary TCP/UDP game sockets forward immediately with 0ms buffering delay.
+        // In Gaming Mode, disable deep HTTP/TLS payload sniffing so raw binary TCP/UDP game sockets
+        // forward immediately with 0ms buffering delay.
         MmkvManager.encodeSettings(AppConfig.PREF_SNIFFING_ENABLED, !isGamingMode)
-        val activeNetworkKey = evidenceNetwork(context.applicationContext)
+        val activeNetworkKey = evidenceNetwork(appContext)
         val learnedFrag = learnedFragmentForNetwork(activeNetworkKey)
+        val fragLength = when {
+            isGamingMode -> "120-240"
+            kind == NetworkKind.CELLULAR -> "10-40"
+            else -> "100-200"
+        }
+        val fragInterval = when {
+            isGamingMode -> "1-3"
+            kind == NetworkKind.CELLULAR -> "5-15"
+            else -> "5-10"
+        }
         MmkvManager.encodeSettings(AppConfig.PREF_FRAGMENT_ENABLED, learnedFrag)
         MmkvManager.encodeSettings(AppConfig.PREF_FRAGMENT_PACKETS, "tlshello")
-        MmkvManager.encodeSettings(AppConfig.PREF_FRAGMENT_LENGTH, if (isGamingMode) "120-240" else "100-200")
-        MmkvManager.encodeSettings(AppConfig.PREF_FRAGMENT_INTERVAL, if (isGamingMode) "1-3" else "5-10")
+        MmkvManager.encodeSettings(AppConfig.PREF_FRAGMENT_LENGTH, fragLength)
+        MmkvManager.encodeSettings(AppConfig.PREF_FRAGMENT_INTERVAL, fragInterval)
         MmkvManager.encodeSettings(KEY_ACTIVE_NET_KIND, kind.name)
+        MmkvManager.encodeSettings(KEY_ACTIVE_NET_METERED, isMetered)
+        MmkvManager.encodeSettings(KEY_ACTIVE_NET_HAS_IPV6, hasGlobalIpv6)
 
         val modeSuffixEn = if (isGamingMode) " • Gaming" else ""
         val modeSuffixFa = if (isGamingMode) " • بهینه‌ساز گیمینگ" else ""
@@ -1572,9 +2603,10 @@ object HotaruSmartEngine {
         MmkvManager.encodeSettings(KEY_NET_SUMMARY_EN, summaryEn)
         MmkvManager.encodeSettings(KEY_NET_SUMMARY_FA, summaryFa)
 
+        val aetherH2Pref = HotaruAetherManager.isHttp2PreferredForNetwork(activeNetworkKey)
         Log.i(
             LOG_TAG,
-            "optimizeForClientNetwork kind=${kind.name} mtu=$effectiveMtu gaming=$isGamingMode downstreamKbps=$downstreamKbps metered=$isMetered"
+            "optimizeForClientNetwork kind=${kind.name} carrier=$carrierEn netKey=$activeNetworkKey linkMtu=$linkMtu mtu=$effectiveMtu ipv6=$hasGlobalIpv6 hevTimeout=$effectiveHevTimeout frag=$learnedFrag($fragLength/$fragInterval) aetherH2=$aetherH2Pref gaming=$isGamingMode downstreamKbps=$downstreamKbps metered=$isMetered"
         )
         return ClientNetworkProfile(
             kind = kind,
@@ -1586,6 +2618,8 @@ object HotaruSmartEngine {
             summaryFa = summaryFa,
         )
     }
+
+    fun currentPhysicalNetworkKey(context: Context): String = evidenceNetwork(context.applicationContext)
 
     fun hasPhysicalInternet(context: Context): Boolean = runCatching {
         val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -2046,21 +3080,32 @@ object HotaruSmartEngine {
         val seenHosts = HashSet<String>(targetSize)
         val byTier = workingQueue.groupBy { it.tier }
 
-        // Prioritize CDN-resilient WS+TLS & XHTTP alongside REALITY_VISION and HYSTERIA2 so
-        // ISP-filtered REALITY clusters can never crowd out live WS+TLS / XHTTP routes.
+        // Seed the top 2 overall fastest ranked candidates first (respecting unique host) so a #1
+        // responsive WARP/MASQUE or Hysteria2 node is never starved out of Wave 1 by tier weights.
+        for (cand in workingQueue) {
+            if (selected.size >= minOf(2, targetSize)) break
+            val hKey = cand.hostKey.ifEmpty { cand.guid }
+            if (hKey in seenHosts) continue
+            if (selected.add(cand)) seenHosts.add(hKey)
+        }
+
+        // Prioritize CDN-resilient WS+TLS & XHTTP alongside REALITY_VISION, WARP, and HYSTERIA2 so
+        // ISP-filtered clusters can never crowd out live alternative protocols.
         val priorityTiers = listOf(
             TransportTier.WS_TLS,
             TransportTier.XHTTP,
             TransportTier.REALITY_VISION,
+            TransportTier.WARP_DEDICATED,
             TransportTier.HYSTERIA2,
             TransportTier.GRPC,
             TransportTier.MULTI_PROTO,
         )
         val tierWaveWeight = mapOf(
-            TransportTier.WS_TLS to 4,
-            TransportTier.XHTTP to 3,
-            TransportTier.REALITY_VISION to 3,
-            TransportTier.HYSTERIA2 to 2,
+            TransportTier.WS_TLS to 2,
+            TransportTier.XHTTP to 2,
+            TransportTier.REALITY_VISION to 2,
+            TransportTier.WARP_DEDICATED to 1,
+            TransportTier.HYSTERIA2 to 1,
             TransportTier.GRPC to 1,
             TransportTier.MULTI_PROTO to 1,
         )
@@ -2106,14 +3151,12 @@ object HotaruSmartEngine {
 
         for (cand in workingQueue) {
             if (selected.size >= targetSize) break
-            if (cand.tier == TransportTier.WARP_DEDICATED && cand.potentialScore < 10_000L) continue
             val hKey = cand.hostKey.ifEmpty { cand.guid }
             if (hKey in seenHosts) continue
             if (selected.add(cand)) seenHosts.add(hKey)
         }
         for (cand in workingQueue) {
             if (selected.size >= targetSize) break
-            if (cand.tier == TransportTier.WARP_DEDICATED && cand.potentialScore < 10_000L) continue
             selected.add(cand)
         }
         return selected.toList()
@@ -2173,6 +3216,79 @@ object HotaruSmartEngine {
                 runCatching { refreshSubscriptionSilently(appContext, force = true) }
                 guids = loadCandidateGuids()
             }
+            // Inject built-in serverless Cloudflare WARP (AmneziaWG + MASQUE) safely (rate-limit-protected, bounded).
+            val hasWarpOrMasque = guids.any { g ->
+                val t = MmkvManager.decodeServerConfig(g)?.configType
+                t == EConfigType.WIREGUARD || t == EConfigType.MASQUE
+            }
+            val currentLock = getProtocolLock()
+            val emergencyModeOn = isEmergencyModeEnabled()
+            var aetherActivePort: Int? = null
+            var aetherActiveGuid: String? = null
+            if (currentLock == "auto" || currentLock == ProtocolFamily.WARP_MASQUE.key || emergencyModeOn) {
+                val aetherBudgetMs = when {
+                    HotaruAetherManager.isRunning() -> 3_000L
+                    currentLock == ProtocolFamily.WARP_MASQUE.key -> 16_000L
+                    else -> 14_000L
+                }
+                val aetherPort = runCatching {
+                    withTimeoutOrNull(aetherBudgetMs) {
+                        withContext(Dispatchers.IO) {
+                            HotaruAetherManager.startIfAvailable(
+                                appContext,
+                                readyTimeoutMs = aetherBudgetMs - 500L,
+                                networkKey = scanNetwork,
+                            )
+                        }
+                    }
+                }.getOrNull()
+                if (aetherPort != null) {
+                    val aetherGuid = runCatching {
+                        HotaruAetherManager.ensureAetherProfile(aetherPort, AppConfig.HOTARU_SUB_ID)
+                    }.getOrNull()
+                    if (aetherGuid != null) {
+                        aetherActivePort = aetherPort
+                        aetherActiveGuid = aetherGuid
+                        guids = listOf(aetherGuid) + guids.filter { it != aetherGuid }
+                    }
+                }
+            }
+            if (!hasWarpOrMasque && (currentLock == "auto" || currentLock == ProtocolFamily.WARP_MASQUE.key || emergencyModeOn)) {
+                val warpBudgetMs = if (currentLock == ProtocolFamily.WARP_MASQUE.key || emergencyModeOn) 4000L else 2500L
+                runCatching {
+                    withTimeoutOrNull(warpBudgetMs) {
+                        coroutineScope {
+                            val dWarp = async { HotaruWarpManager.ensureDedicatedWarpProfile(AppConfig.HOTARU_SUB_ID) }
+                            val dH3 = async { HotaruWarpManager.ensureDedicatedMasqueProfile(AppConfig.HOTARU_SUB_ID, networkKey = scanNetwork) }
+                            val dH2 = async { HotaruWarpManager.ensureDedicatedMasqueH2Profile(AppConfig.HOTARU_SUB_ID, networkKey = scanNetwork) }
+                            dWarp.await()
+                            dH3.await()
+                            dH2.await()
+                        }
+                        HotaruWarpManager.ensureDedicatedWarpInWarpProfile(AppConfig.HOTARU_SUB_ID)
+                    }
+                }
+                guids = loadCandidateGuids()
+            }
+            var activeByeDpiGuid: String? = null
+            if (emergencyModeOn) {
+                if (currentLock == "auto" || currentLock == PROTOCOL_LOCK_SOS_BYEDPI) {
+                    val byedpiPort = runCatching { HotaruByeDpiManager.startIfAvailable(appContext) }.getOrNull()
+                    if (byedpiPort != null) {
+                        val byedpiGuid = runCatching {
+                            HotaruByeDpiManager.ensureByeDpiSosProfile(byedpiPort, AppConfig.HOTARU_SUB_ID)
+                        }.getOrNull()
+                        if (byedpiGuid != null) {
+                            activeByeDpiGuid = byedpiGuid
+                            if (byedpiGuid !in guids) {
+                                guids = guids + byedpiGuid
+                            }
+                        }
+                    }
+                }
+            } else {
+                HotaruByeDpiManager.stop()
+            }
             if (guids.isEmpty()) {
                 Log.w(LOG_TAG, "selectBestServer aborted: no servers available")
                 return@withLock null
@@ -2187,10 +3303,111 @@ object HotaruSmartEngine {
                 // retrying Connect on the same ISP must skip nodes that just failed moments ago.
                 clearTransientSessionBlocks()
             }
-            val eligibleGuids = if (excludeGuids.isEmpty()) guids else guids.filter { it !in excludeGuids }
+            seedProtocolHealthMatrix(guids, markTesting = true)
+            val activeLock = getProtocolLock()
+            val lockFilteredGuids = when (activeLock) {
+                "auto" -> guids
+                PROTOCOL_LOCK_SOS_BYEDPI -> guids.filter { g ->
+                    val cfg = runCatching { MmkvManager.decodeServerConfig(g) }.getOrNull()
+                    cfg != null && isByeDpiSosProfile(cfg)
+                }
+                else -> guids.filter { g ->
+                    val cfg = runCatching { MmkvManager.decodeServerConfig(g) }.getOrNull()
+                    cfg != null && !isByeDpiSosProfile(cfg) && classifyProtocolFamily(cfg).key == activeLock
+                }
+            }
+            if (activeLock != "auto" && lockFilteredGuids.isEmpty()) {
+                finalizeProtocolHealthScan()
+                Log.w(LOG_TAG, "selectBestServer aborted: no servers available for locked protocol=$activeLock")
+                return@withLock null
+            }
+            val eligibleGuids = if (excludeGuids.isEmpty()) lockFilteredGuids else lockFilteredGuids.filter { it !in excludeGuids }
             if (eligibleGuids.isEmpty()) {
                 Log.w(LOG_TAG, "selectBestServer aborted: all candidates excluded (${excludeGuids.size})")
                 return@withLock null
+            }
+            // Fast direct verification of built-in Aether MASQUE (no Xray double-SOCKS overhead).
+            // When WARP/MASQUE is locked, verify immediately; in AUTO mode, verify as soon as
+            // Batch 1/2 feed nodes fail to yield a verified payload winner.
+            suspend fun tryDirectAetherSelection(reason: String): SelectionResult? {
+                val port0 = aetherActivePort ?: return null
+                val guid = aetherActiveGuid ?: return null
+                if (guid in excludeGuids || isBlacklisted(guid)) return null
+                val cfg = runCatching { MmkvManager.decodeServerConfig(guid) }.getOrNull() ?: return null
+                var activePort = port0
+                var res = runStagedProbeOnPort(
+                    VariantProbeEntry(
+                        guid = guid,
+                        variant = VariantSpec(if (HotaruAetherManager.isHttp2Active()) "aether-h2" else "aether-h3", null, false),
+                        port = activePort,
+                    )
+                )
+                if ((res.totalBytes < HotaruHealthPolicy.MIN_PAYLOAD_BYTES || !res.youtubeOk) && !HotaruAetherManager.isHttp2Active()) {
+                    val h2Port = runCatching {
+                        HotaruAetherManager.startIfAvailable(
+                            appContext,
+                            readyTimeoutMs = 12_000L,
+                            networkKey = scanNetwork,
+                            useHttp2 = true,
+                        )
+                    }.getOrNull()
+                    if (h2Port != null) {
+                        activePort = h2Port
+                        aetherActivePort = h2Port
+                        runCatching { HotaruAetherManager.ensureAetherProfile(h2Port, AppConfig.HOTARU_SUB_ID) }
+                        val h2Res = runStagedProbeOnPort(
+                            VariantProbeEntry(
+                                guid = guid,
+                                variant = VariantSpec("aether-h2", null, false),
+                                port = h2Port,
+                            )
+                        )
+                        if (h2Res.totalBytes > res.totalBytes || (h2Res.stableOk && !res.stableOk)) {
+                            res = h2Res
+                            if (h2Res.totalBytes >= HotaruHealthPolicy.MIN_PAYLOAD_BYTES && h2Res.youtubeOk) {
+                                HotaruAetherManager.markHttp2PreferredForNetwork(scanNetwork, true)
+                            }
+                        }
+                    }
+                }
+                val webOk = res.stableOk || res.totalBytes >= HotaruHealthPolicy.MIN_PAYLOAD_BYTES
+                val speedBps = res.avgKbps * 1024L
+                val ok = webOk && res.youtubeOk && speedBps >= 32_768L
+                Log.i(
+                    LOG_TAG,
+                    "selectBestServer direct Aether ($reason): port=$activePort h2=${HotaruAetherManager.isHttp2Active()} ok=$ok web=$webOk yt=${res.youtubeOk} kbps=${res.avgKbps} bytes=${res.totalBytes} ms=${res.totalElapsedMs}"
+                )
+                recordProtocolProbe(
+                    config = cfg,
+                    ok = ok,
+                    speedBps = speedBps,
+                    delayMs = res.totalElapsedMs.coerceAtLeast(1L),
+                    youtubeOk = res.youtubeOk,
+                    webOk = webOk,
+                    fakeDetected = !webOk && (res.fakeDetected || res.youtubeOk),
+                )
+                if (!ok) return null
+                recordThroughput(appContext, guid, res.totalBytes, res.totalElapsedMs.coerceAtLeast(1L))
+                MmkvManager.setSelectServer(guid)
+                finalizeProtocolHealthScan()
+                // Release UI-process libaether.so so :daemon VpnService has exclusive WARP identity & port 10891.
+                HotaruAetherManager.stop()
+                return SelectionResult(
+                    guid = guid,
+                    remarks = cfg.remarks.orEmpty().ifBlank { HotaruAetherManager.AETHER_REMARKS },
+                    delayMs = res.totalElapsedMs.coerceAtLeast(1L),
+                    verifiedGuids = listOf(guid),
+                    networkProfile = networkProfile,
+                )
+            }
+            // Priority #1: Always try built-in serverless WARP / MASQUE (Aether) first in AUTO mode
+            // (and when locked to WARP/MASQUE). On networks where WARP/MASQUE works, this connects
+            // in ~3-4s with full Telegram/Instagram/YouTube/TikTok support and zero 64KB DPI cuts.
+            // If blocked on the user's ISP, Aether fails fast (~2s) and seamlessly falls through to
+            // the full multi-protocol subscription pool.
+            if (activeLock == ProtocolFamily.WARP_MASQUE.key || activeLock == "auto") {
+                val reason = if (activeLock == ProtocolFamily.WARP_MASQUE.key) "locked-warp-masque" else "priority-warp-masque"
+                tryDirectAetherSelection(reason)?.let { return@withLock it }
             }
             val nowMs = System.currentTimeMillis()
             hydrateScanRejectedLocked(nowMs)
@@ -2245,7 +3462,7 @@ object HotaruSmartEngine {
                 "selectBestServer prep feedMs=${afterFeedMs - tSelectMs} coreInitMs=${afterCoreInitMs - afterFeedMs} " +
                     "poolMs=${android.os.SystemClock.elapsedRealtime() - afterCoreInitMs} guids=${nonBlacklistedGuids.size}"
             )
-            if (fastPathEligible.isNotEmpty()) {
+            if (!isGamingMode && fastPathEligible.isNotEmpty()) {
                 _connectStageFlow.value = ConnectStage.SPEED_TEST_WAVE_1
                 val fastPathBatch = buildCandidatePotentials(
                     appContext = appContext,
@@ -2380,10 +3597,11 @@ object HotaruSmartEngine {
                 }
             }
             val realResponsiveCount = rankedQueue.count { it.userRttMs > 0L }
-            // Smart Engine v3: max 2 lean waves (Cloudflare 32 KiB, then jsDelivr fallback) to save user data.
+            // Smart Engine v3: Wave 1 uses non-Cloudflare Google CDN so Cloudflare-fronted WS+TLS/XHTTP
+            // nodes never self-block on Cloudflare IPs; Wave 2 falls back to Cloudflare 32 KiB.
             val batchStages = listOf(
-                Triple("Batch 1", STAGE3_CF_PAYLOAD_URL, ConnectStage.SPEED_TEST_WAVE_1),
-                Triple("Batch 2", STAGE3_FALLBACK_PAYLOAD_URL, ConnectStage.SPEED_TEST_WAVE_2),
+                Triple("Batch 1", STAGE3_GOOGLE_CDN_PAYLOAD_URL, ConnectStage.SPEED_TEST_WAVE_1),
+                Triple("Batch 2", STAGE3_CF_PAYLOAD_URL, ConnectStage.SPEED_TEST_WAVE_2),
             )
             for ((idxStage, stageTriple) in batchStages.withIndex()) {
                 val (stageName, payloadUrl, stageEnum) = stageTriple
@@ -2538,6 +3756,10 @@ object HotaruSmartEngine {
                 pendingFinalists.clear()
             }
 
+            if (reserveWinners.isEmpty() && (activeLock == "auto" || activeLock == ProtocolFamily.WARP_MASQUE.key)) {
+                tryDirectAetherSelection("auto-post-batch")?.let { return@withLock it }
+            }
+
             // Adaptive fragment=true payload retry: even if WS+TLS/XHTTP+TLS passed 204 RealPingSweep
             // with fragment=false, DPI can stall payload transfer after the TLS handshake. Retry a small
             // TLS slice with fragment=true before burning time on DeepSweep or falling back to GateFallback.
@@ -2675,7 +3897,12 @@ object HotaruSmartEngine {
                     }
                 }
                 val freshGuidsBase = loadCandidateGuids().filter { candGuid ->
-                    candGuid !in excludeGuids && !isBlacklisted(candGuid) && candGuid !in attemptedGuids
+                    candGuid !in excludeGuids &&
+                        !isBlacklisted(candGuid) &&
+                        candGuid !in attemptedGuids &&
+                        (activeLock == "auto" ||
+                            runCatching { MmkvManager.decodeServerConfig(candGuid) }.getOrNull()
+                                ?.let { classifyProtocolFamily(it).key == activeLock } == true)
                 }
                 val freshGuids = freshGuidsBase.filter { !isScanRejectedNow(it) }.ifEmpty { freshGuidsBase }
                 if (freshGuids.isNotEmpty()) {
@@ -2816,30 +4043,102 @@ object HotaruSmartEngine {
                 return@withLock commitVerifiedSelection(directNativeYt, networkProfile, "NativeYtDirect")
             }
 
-            // Final gate-delegated fallback: scanning probes can be starved by temporary ISP
-            // throttling or burst filtering while a node still works through the real core.
-            // Prefer the Stage-1 ranked queue (TCP-reachable + measured RTT first) instead of
-            // re-ranking raw remarks, so dead top-remark nodes cannot crowd out live routes.
+            // Live-verified last-resort fallback before touching any unverified GateFallback node.
+            val fbGuid = if (activeLock == "auto" || activeLock == ProtocolFamily.VLESS_REALITY.key) {
+                ensureLastResortFallbackGuid()
+            } else {
+                null
+            }
+            if (fbGuid != null && fbGuid !in excludeGuids) {
+                val fbBatch = buildCandidatePotentials(
+                    appContext = appContext,
+                    guids = listOf(fbGuid),
+                    networkProfile = networkProfile,
+                    scanNetwork = scanNetwork,
+                    nowMs = System.currentTimeMillis(),
+                    skipFragile = false,
+                )
+                if (fbBatch.isNotEmpty()) {
+                    val fbVerified = runCatching {
+                        verifyCandidateBatch(
+                            appContext = appContext,
+                            batch = fbBatch,
+                            scanNetwork = scanNetwork,
+                            payloadUrl = STAGE3_CF_PAYLOAD_URL,
+                            timeoutMs = 5_000L,
+                            stageLabel = "LastResortFallback",
+                            earlyTargetWinners = 1,
+                            graceWindowMs = 500L,
+                            blacklistOnFailure = false,
+                        )
+                    }.getOrNull().orEmpty()
+                    if (fbVerified.isNotEmpty()) {
+                        _connectStageFlow.value = ConnectStage.LOCKING_TUNNEL
+                        delay(100L)
+                        Log.w(
+                            LOG_TAG,
+                            "selectBestServer LastResortFallback VERIFIED winner wire=${fbVerified.first().wireBps / 1024L}KB/s ping=${fbVerified.first().delayMs}ms"
+                        )
+                        returnedSelection = true
+                        return@withLock commitVerifiedSelection(fbVerified, networkProfile, "LastResortFallback")
+                    }
+                    Log.w(LOG_TAG, "selectBestServer LastResortFallback failed live verification on $scanNetwork")
+                }
+            }
+
+            // Smart Auto-Survival: when opt-in Emergency Mode is enabled and all primary nodes +
+            // LastResortFallback failed, guarantee live verification of SOS ByeDPI before GateFallback
+            // so ByeDPI is never starved out by top-N Stage-1 candidate limits.
+            if (emergencyModeOn && activeByeDpiGuid != null && activeByeDpiGuid !in excludeGuids &&
+                (activeLock == "auto" || activeLock == PROTOCOL_LOCK_SOS_BYEDPI)
+            ) {
+                val sosBatch = buildCandidatePotentials(
+                    appContext = appContext,
+                    guids = listOf(activeByeDpiGuid),
+                    networkProfile = networkProfile,
+                    scanNetwork = scanNetwork,
+                    nowMs = System.currentTimeMillis(),
+                    skipFragile = false,
+                )
+                if (sosBatch.isNotEmpty()) {
+                    val sosVerified = runCatching {
+                        verifyCandidateBatch(
+                            appContext = appContext,
+                            batch = sosBatch,
+                            scanNetwork = scanNetwork,
+                            payloadUrl = STAGE3_CF_PAYLOAD_URL,
+                            timeoutMs = 5_000L,
+                            stageLabel = "EmergencyByeDpiFallback",
+                            earlyTargetWinners = 1,
+                            graceWindowMs = 500L,
+                            blacklistOnFailure = false,
+                        )
+                    }.getOrNull().orEmpty()
+                    if (sosVerified.isNotEmpty()) {
+                        _connectStageFlow.value = ConnectStage.LOCKING_TUNNEL
+                        delay(100L)
+                        Log.w(
+                            LOG_TAG,
+                            "selectBestServer EmergencyByeDpiFallback VERIFIED winner wire=${sosVerified.first().wireBps / 1024L}KB/s ping=${sosVerified.first().delayMs}ms"
+                        )
+                        returnedSelection = true
+                        return@withLock commitVerifiedSelection(sosVerified, networkProfile, "EmergencyByeDpiFallback")
+                    }
+                }
+            }
+
+            // Final gate-delegated fallback: only allow nodes that actually returned a real
+            // HTTPS-204 RTT during THIS scan so we never falsely report Connected on a dead node.
             val endBlacklistForGate = activeBlacklistedSet()
-            val deprioritizedForGate = activeScanRejectedSet()
             val failedThisScan = scanFailureCounts.keys
-            // Never discard a node that ALREADY proved real HTTPS 204 during THIS scan in favor
-            // of an untested delay=0ms node (which MainViewModel rejects as "No working route found").
             val gateBase = rankedQueue.map { it.guid }
                 .filter { it !in excludeGuids && it !in endBlacklistForGate }
             val gateResponsiveNow = gateBase
-                .filter { (wave1UserRttByGuid[it] ?: 0L) > 0L }
+                .filter { (wave1UserRttByGuid[it] ?: 0L) > 0L && it !in failedThisScan }
                 .sortedBy { wave1UserRttByGuid[it] ?: Long.MAX_VALUE }
-            val gateNotFailedNow = gateBase.filter { it !in failedThisScan }.ifEmpty { gateBase }
-            val fallbackOrderedGuids = if (gateResponsiveNow.isNotEmpty()) {
-                (gateResponsiveNow + gateNotFailedNow.filter { it !in gateResponsiveNow }).take(12)
-            } else {
-                gateNotFailedNow
-                    .sortedBy { if (it in deprioritizedForGate) 1 else 0 }
-                    .take(12)
-            }
+                .take(12)
             val rankedByGuid = rankedQueue.associateBy { it.guid }
-            val gateFallback = fallbackOrderedGuids.mapNotNull { guid ->
+            val gateFallback = gateResponsiveNow.mapNotNull { guid ->
                 val p = rankedByGuid[guid] ?: return@mapNotNull null
                 VerifiedCandidate(
                     guid = p.guid,
@@ -2848,8 +4147,6 @@ object HotaruSmartEngine {
                     prebenchKbps = p.prebenchKbps,
                     tier = p.tier,
                     finalScore = p.potentialScore,
-                    // 0 marks this as an unmeasured gate candidate: it must never enter the
-                    // measured-only hot-backup queue, warm-winner cache, or verified list.
                     wireBps = 0L,
                     youtubeOk = false,
                 )
@@ -2873,6 +4170,10 @@ object HotaruSmartEngine {
             Log.w(LOG_TAG, "selectBestServer: all candidates failed live verification")
             return@withLock null
             } finally {
+                finalizeProtocolHealthScan()
+                if (!CoreServiceManager.isRunning()) {
+                    HotaruAetherManager.stop()
+                }
                 if (!returnedSelection) {
                     _connectStageFlow.value = ConnectStage.IDLE
                 }
@@ -2895,7 +4196,7 @@ object HotaruSmartEngine {
         }
         return guids.mapNotNull { guid ->
             val profile = MmkvManager.decodeServerConfig(guid) ?: return@mapNotNull null
-            if (!EConfigType.isHotaruSupported(profile.configType)) return@mapNotNull null
+            if (!isHotaruSelectableProfile(profile)) return@mapNotNull null
             val remarks = profile.remarks.orEmpty().trim()
             val isFragile = isBogusOrFragileConfig(profile)
             if (skipFragile && isFragile && guids.size > 20) return@mapNotNull null
@@ -2959,81 +4260,126 @@ object HotaruSmartEngine {
         depth: Int = 0,
     ): Boolean {
         if (chunk.isEmpty()) return false
-        val spec = buildMultiOutboundBatchSpec(appContext, chunk) ?: return false
-        val ctrl = runCatching { CoreNativeManager.newCoreController(dummyHandler) }.getOrNull() ?: return false
-        val started = runCatching {
-            ctrl.startLoop(spec.configJson, 0)
-            ctrl.isRunning
-        }.getOrDefault(false)
-        if (!started) {
-            runCatching { ctrl.stopLoop() }
-            if (chunk.size >= 4 && depth < 3) {
-                val mid = chunk.size / 2
-                val leftOk = probeRealLatencyChunk(
-                    appContext, chunk.subList(0, mid), dummyHandler, realPingSem, scanNetwork, responsive, testedGuids, depth + 1,
-                )
-                val rightOk = probeRealLatencyChunk(
-                    appContext, chunk.subList(mid, chunk.size), dummyHandler, realPingSem, scanNetwork, responsive, testedGuids, depth + 1,
-                )
-                return leftOk || rightOk
+        val (singboxCands, xrayCands) = chunk.partition { EConfigType.usesSingbox(it.profile.configType) }
+        var anyStarted = false
+
+        if (xrayCands.isNotEmpty()) {
+            val spec = buildMultiOutboundBatchSpec(appContext, xrayCands)
+            val ctrl = if (spec != null) runCatching { CoreNativeManager.newCoreController(dummyHandler) }.getOrNull() else null
+            val started = if (spec != null && ctrl != null) {
+                runCatching {
+                    ctrl.startLoop(spec.configJson, 0)
+                    ctrl.isRunning
+                }.getOrDefault(false)
+            } else false
+            if (!started) {
+                runCatching { ctrl?.stopLoop() }
+                if (xrayCands.size >= 4 && depth < 3) {
+                    val mid = xrayCands.size / 2
+                    val leftOk = probeRealLatencyChunk(
+                        appContext, xrayCands.subList(0, mid), dummyHandler, realPingSem, scanNetwork, responsive, testedGuids, depth + 1,
+                    )
+                    val rightOk = probeRealLatencyChunk(
+                        appContext, xrayCands.subList(mid, xrayCands.size), dummyHandler, realPingSem, scanNetwork, responsive, testedGuids, depth + 1,
+                    )
+                    anyStarted = leftOk || rightOk
+                }
+            } else if (spec != null && ctrl != null) {
+                anyStarted = true
+                testedGuids.addAll(spec.portsByGuid.keys)
+                try {
+                    val targetResponsive = xrayCands.size
+                    class RealPingOutcome(val sample: RealPingSample?)
+                    val sampleChan = Channel<RealPingOutcome>(xrayCands.size)
+                    val chunkSup = SupervisorJob(currentCoroutineContext()[kotlinx.coroutines.Job])
+                    val chunkScope = CoroutineScope(Dispatchers.IO + chunkSup)
+                    var launchedCount = 0
+                    val chunkStartedAtMs = android.os.SystemClock.elapsedRealtime()
+                    val chunkDeadlineMs = chunkStartedAtMs + REAL_PING_TIMEOUT_MS + 1_200L
+                    for (cand in xrayCands) {
+                        val port = spec.portsByGuid[cand.guid] ?: continue
+                        launchedCount++
+                        chunkScope.launch {
+                            realPingSem.withPermit {
+                                val t0 = android.os.SystemClock.elapsedRealtime()
+                                val res = HotaruTunnelProbe.fastPing204(port, timeoutMs = REAL_PING_TIMEOUT_MS.coerceAtLeast(1_500L))
+                                val nowMs = android.os.SystemClock.elapsedRealtime()
+                                val rtt = res.elapsedMs.takeIf { it > 0L } ?: (nowMs - t0).coerceAtLeast(1L)
+                                val wallMs = (nowMs - chunkStartedAtMs).coerceAtLeast(rtt)
+                                sampleChan.trySend(
+                                    RealPingOutcome(
+                                        if (res.code == 204) RealPingSample(cand.copy(userRttMs = rtt), rtt, wallMs) else null
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    val samples = ArrayList<RealPingSample>(targetResponsive)
+                    try {
+                        var rem = launchedCount
+                        while (rem > 0) {
+                            val waitMs = (chunkDeadlineMs - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                            if (waitMs <= 0L) break
+                            val outcome = withTimeoutOrNull(waitMs) { sampleChan.receive() } ?: break
+                            rem--
+                            val sample = outcome.sample
+                            if (sample != null) {
+                                samples.add(sample)
+                            }
+                        }
+                    } finally {
+                        chunkSup.cancel()
+                        sampleChan.close()
+                    }
+                    for (sample in samples) {
+                        clearScanRejected(sample.candidate.guid)
+                        recordLatency(appContext, sample.candidate.guid, sample.rttMs, scanNetwork)
+                        MmkvManager.encodeServerTestDelayMillis(sample.candidate.guid, sample.rttMs)
+                        responsive.add(sample)
+                    }
+                } finally {
+                    runCatching { ctrl.stopLoop() }
+                }
             }
-            return false
         }
-        testedGuids.addAll(spec.portsByGuid.keys)
-        try {
-            val targetResponsive = chunk.size
-            class RealPingOutcome(val sample: RealPingSample?)
-            val sampleChan = Channel<RealPingOutcome>(chunk.size)
-            val chunkSup = SupervisorJob(currentCoroutineContext()[kotlinx.coroutines.Job])
-            val chunkScope = CoroutineScope(Dispatchers.IO + chunkSup)
-            var launchedCount = 0
-            val chunkStartedAtMs = android.os.SystemClock.elapsedRealtime()
-            val chunkDeadlineMs = chunkStartedAtMs + REAL_PING_TIMEOUT_MS + 1_200L
-            for (cand in chunk) {
-                val port = spec.portsByGuid[cand.guid] ?: continue
-                launchedCount++
-                chunkScope.launch {
-                    realPingSem.withPermit {
-                        val t0 = android.os.SystemClock.elapsedRealtime()
-                        val res = HotaruTunnelProbe.fastPing204(port, timeoutMs = REAL_PING_TIMEOUT_MS.coerceAtLeast(1_500L))
-                        val nowMs = android.os.SystemClock.elapsedRealtime()
-                        val rtt = res.elapsedMs.takeIf { it > 0L } ?: (nowMs - t0).coerceAtLeast(1L)
-                        val wallMs = (nowMs - chunkStartedAtMs).coerceAtLeast(rtt)
-                        sampleChan.trySend(
-                            RealPingOutcome(
-                                if (res.code == 204) RealPingSample(cand.copy(userRttMs = rtt), rtt, wallMs) else null
+
+        if (singboxCands.isNotEmpty() && HotaruSingboxManager.isAvailable(appContext)) {
+            anyStarted = true
+            val sbSem = Semaphore(2)
+            val sbStartedAtMs = android.os.SystemClock.elapsedRealtime()
+            val sbSamples = coroutineScope {
+                singboxCands.map { cand ->
+                    async(Dispatchers.IO) {
+                        sbSem.withPermit {
+                            testedGuids.add(cand.guid)
+                            val t0 = android.os.SystemClock.elapsedRealtime()
+                            val res = HotaruSingboxManager.probeConnectivity(
+                                context = appContext,
+                                profile = cand.profile,
+                                urlString = "https://www.gstatic.com/generate_204",
+                                timeoutMs = REAL_PING_TIMEOUT_MS.coerceAtLeast(4_000L),
                             )
-                        )
+                            val nowMs = android.os.SystemClock.elapsedRealtime()
+                            val rtt = res?.elapsedMs?.takeIf { it > 0L } ?: (nowMs - t0).coerceAtLeast(1L)
+                            val wallMs = (nowMs - sbStartedAtMs).coerceAtLeast(rtt)
+                            if (res != null && res.code == 204) {
+                                RealPingSample(cand.copy(userRttMs = rtt), rtt, wallMs)
+                            } else {
+                                recordProtocolProbe(cand.profile, ok = false, speedBps = 0L, delayMs = 0L, youtubeOk = false)
+                                null
+                            }
+                        }
                     }
-                }
+                }.awaitAll().filterNotNull()
             }
-            val samples = ArrayList<RealPingSample>(targetResponsive)
-            try {
-                var rem = launchedCount
-                while (rem > 0) {
-                    val waitMs = (chunkDeadlineMs - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                    if (waitMs <= 0L) break
-                    val outcome = withTimeoutOrNull(waitMs) { sampleChan.receive() } ?: break
-                    rem--
-                    val sample = outcome.sample
-                    if (sample != null) {
-                        samples.add(sample)
-                    }
-                }
-            } finally {
-                chunkSup.cancel()
-                sampleChan.close()
-            }
-            for (sample in samples) {
+            for (sample in sbSamples) {
                 clearScanRejected(sample.candidate.guid)
                 recordLatency(appContext, sample.candidate.guid, sample.rttMs, scanNetwork)
                 MmkvManager.encodeServerTestDelayMillis(sample.candidate.guid, sample.rttMs)
                 responsive.add(sample)
             }
-        } finally {
-            runCatching { ctrl.stopLoop() }
         }
-        return true
+        return anyStarted
     }
 
     private suspend fun rankCandidatesByRealLatency(
@@ -3057,11 +4403,15 @@ object HotaruSmartEngine {
             override fun shutdown(): Long = 0L
             override fun onEmitStatus(p0: Long, p1: String?): Long = 0L
         }
-        val stratifiedCandidates = buildStratifiedCandidateBatch(candidates, targetSize = candidates.size)
+        val sweepStartedAtMs = monotonicNowMs()
+        val sweepMaxTarget = minOf(candidates.size, REAL_PING_BATCH_SIZE * 2)
+        val stratifiedCandidates = buildStratifiedCandidateBatch(candidates, targetSize = sweepMaxTarget)
         for (chunk in stratifiedCandidates.chunked(REAL_PING_BATCH_SIZE)) {
             currentCoroutineContext().ensureActive()
             val remainingMs = remainingBudgetMs(scanStartedAtMs, monotonicNowMs(), totalBudgetMs)
             if (remainingMs < reserveMs) break
+            if (responsive.size >= 8) break
+            if (startedAnyBatch && monotonicNowMs() - sweepStartedAtMs >= 9_500L) break
             if (probeRealLatencyChunk(appContext, chunk, dummyHandler, realPingSem, scanNetwork, responsive, testedGuids)) {
                 startedAnyBatch = true
             }
@@ -3494,6 +4844,10 @@ object HotaruSmartEngine {
             batch.mapIndexed { idx, cand ->
                 async(Dispatchers.IO) {
                     runCatching {
+                        if (EConfigType.usesSingbox(cand.profile.configType)) {
+                            // sing-box-backed profiles are not Xray outbounds; skip Xray batch merger cleanly.
+                            return@runCatching null
+                        }
                         val baseCfg = CoreConfigManager.getV2rayConfig4Speedtest(appContext, cand.guid)
                         if (!baseCfg.status) return@runCatching null
                         val root = JsonUtil.parseString(baseCfg.content) ?: return@runCatching null
@@ -3528,6 +4882,7 @@ object HotaruSmartEngine {
 
         val diagProtoCounts = HashMap<String, Int>()
         val diagFragCount = java.util.concurrent.atomic.AtomicInteger(0)
+        var byeDpiEntryTag: String? = null
         for ((cand, root, specEntry) in prepared) {
             if (baseRoot == null) {
                 baseRoot = root
@@ -3537,6 +4892,9 @@ object HotaruSmartEngine {
             }
 
             val (port, entryTag, pair) = specEntry
+            if (isByeDpiSosProfile(cand.profile) && byeDpiEntryTag == null) {
+                byeDpiEntryTag = entryTag
+            }
             val (clonedOutbounds, tagMap) = pair
             for (ob in clonedOutbounds) {
                 val proto = ob.get("protocol")?.asString?.lowercase().orEmpty()
@@ -3598,14 +4956,39 @@ object HotaruSmartEngine {
                 )
             }
         }
-        val dnsObj = com.google.gson.JsonObject().apply {
-            add("servers", com.google.gson.JsonArray().apply {
-                add("1.1.1.1")
-                add("8.8.8.8")
-                add("localhost")
-            })
-            if (mergedHosts.size() > 0) {
-                add("hosts", mergedHosts)
+        val dnsObj = if (byeDpiEntryTag != null) {
+            // SOS ByeDPI batch: route encrypted IP-literal DoH through ByeDPI (ciadpi) so
+            // Iran ISP UDP/TCP:53 DNS poisoning (10.10.34.34) cannot break probe resolution.
+            rulesArr.add(
+                com.google.gson.JsonObject().apply {
+                    addProperty("type", "field")
+                    add("inboundTag", com.google.gson.JsonArray().apply { add(AppConfig.TAG_DNS) })
+                    addProperty("outboundTag", byeDpiEntryTag)
+                }
+            )
+            com.google.gson.JsonObject().apply {
+                addProperty("tag", AppConfig.TAG_DNS)
+                addProperty("queryStrategy", "UseIPv4")
+                addProperty("enableParallelQuery", true)
+                add("servers", com.google.gson.JsonArray().apply {
+                    add("https://8.8.8.8/dns-query")
+                    add("https://1.1.1.1/dns-query")
+                    add("https://1.0.0.1/dns-query")
+                })
+                if (mergedHosts.size() > 0) {
+                    add("hosts", mergedHosts)
+                }
+            }
+        } else {
+            com.google.gson.JsonObject().apply {
+                add("servers", com.google.gson.JsonArray().apply {
+                    add("1.1.1.1")
+                    add("8.8.8.8")
+                    add("localhost")
+                })
+                if (mergedHosts.size() > 0) {
+                    add("hosts", mergedHosts)
+                }
             }
         }
         root.add("dns", dnsObj)
@@ -3615,7 +4998,7 @@ object HotaruSmartEngine {
             addProperty("domainStrategy", "AsIs")
             add("rules", rulesArr)
         })
-        val json = JsonUtil.toJson(root) ?: return null
+        val json = JsonUtil.toJson(root).ifBlank { return null }
         Log.i(
             LOG_TAG,
             "BatchSpec built batch=${batch.size} outbounds=${portsByGuid.size} frag=${diagFragCount.get()} elapsedMs=${android.os.SystemClock.elapsedRealtime() - startedAtMs} kinds=${diagProtoCounts.entries.sortedByDescending { it.value }.joinToString { "${it.key}:${it.value}" }}"
@@ -3811,26 +5194,33 @@ object HotaruSmartEngine {
                                 return@launch
                             }
                             finalistSem.withPermit {
-                                val (tp, ytOk) = coroutineScope {
+                                val (tp, ytOk, tgOk) = coroutineScope {
                                     val tpDef = async {
                                         HotaruTunnelProbe.throughput(
                                             port = port,
-                                            targetBytes = HotaruHealthPolicy.SUSTAINED_PAYLOAD_BYTES,
-                                            attemptTimeoutMs = 5_000L,
+                                            targetBytes = HotaruTunnelProbe.FINALIST_ANTI_DPI_BYTES,
+                                            attemptTimeoutMs = 6_500L,
                                             maxAttempts = 2,
                                         )
                                     }
-                                    val ytDef = async { HotaruTunnelProbe.youtubeReachable(port, timeoutMs = 3_500L) }
-                                    tpDef.await() to ytDef.await()
+                                    val ytDef = async { HotaruTunnelProbe.youtubeReachable(port, timeoutMs = 4_500L) }
+                                    val tgDef = async { HotaruTunnelProbe.telegramReachable(port, timeoutMs = 4_500L) }
+                                    Triple(tpDef.await(), ytDef.await(), tgDef.await())
                                 }
                                 currentCoroutineContext().ensureActive()
-                                if (!HotaruHealthPolicy.isSustainedStreamHealthy(tp.validPayload, tp.bytes, tp.elapsedMs)) {
+                                if (!HotaruHealthPolicy.isSustainedStreamHealthy(tp.validPayload, tp.bytes, tp.elapsedMs) ||
+                                    tp.bytes < HotaruTunnelProbe.FINALIST_ANTI_DPI_BYTES ||
+                                    !tgOk
+                                ) {
+                                    recordProtocolProbe(vc.profile, ok = false, speedBps = 0L, delayMs = 0L, youtubeOk = false)
                                     finalistChan.trySend(vc to null)
                                     return@withPermit
                                 }
                                 val wireBps = HotaruHealthPolicy.bytesPerSecond(tp.bytes, tp.elapsedMs.coerceAtLeast(10L))
                                 val effectiveBps = wireBps
-                                if (effectiveBps < HotaruHealthPolicy.FAST_BYTES_PER_SECOND) {
+                                val minSustainedBps = if (isEmergencyModeEnabled()) 8_192L else HotaruHealthPolicy.FAST_BYTES_PER_SECOND
+                                if (effectiveBps < minSustainedBps) {
+                                    recordProtocolProbe(vc.profile, ok = false, speedBps = effectiveBps, delayMs = vc.delayMs, youtubeOk = ytOk)
                                     finalistChan.trySend(vc to null)
                                     return@withPermit
                                 }
@@ -3838,6 +5228,7 @@ object HotaruSmartEngine {
                                 recordLatency(appContext, vc.guid, pingMs, scanNetwork)
                                 recordThroughput(appContext, vc.guid, tp.bytes, tp.elapsedMs)
                                 recordTierOutcome(scanNetwork, vc.tier, effectiveBps, true)
+                                recordProtocolProbe(vc.profile, ok = true, speedBps = effectiveBps, delayMs = pingMs, youtubeOk = ytOk)
                                 val cp = CandidatePotential(
                                     guid = vc.guid,
                                     profile = vc.profile,
@@ -4009,6 +5400,81 @@ object HotaruSmartEngine {
         }
     }
 
+    internal fun recordSingboxSustainedOutcome(
+        profile: ProfileItem,
+        delayMs: Long,
+        result: HotaruSingboxManager.SingboxSustainedProbeResult,
+    ) {
+        recordProtocolProbe(
+            config = profile,
+            ok = result.ok,
+            speedBps = result.speedBps,
+            delayMs = if (result.ok) delayMs.coerceAtLeast(1L) else 0L,
+            youtubeOk = result.youtubeOk,
+        )
+    }
+
+    internal suspend fun probeSingboxCandidateForBatch(
+        appContext: Context,
+        cand: CandidatePotential,
+        scanNetwork: String,
+        payloadUrl: String,
+        timeoutMs: Long,
+        stageLabel: String,
+        isPayload: Boolean = true,
+        persistMetrics: Boolean = true,
+    ): VerifiedCandidate? {
+        val effectiveTimeout = timeoutMs.coerceAtLeast(4_000L)
+        if (isPayload) {
+            val res = HotaruSingboxManager.probePayload(
+                context = appContext,
+                profile = cand.profile,
+                payloadUrl = payloadUrl,
+                maxBytes = PAYLOAD_PROBE_BYTES,
+                timeoutMs = effectiveTimeout,
+            )
+            if (res != null && res.validPayload &&
+                res.bytes >= HotaruHealthPolicy.MIN_PAYLOAD_BYTES && !res.restricted && res.elapsedMs > 0L
+            ) {
+                val wireBps = HotaruHealthPolicy.bytesPerSecond(res.bytes, res.elapsedMs.coerceAtLeast(10L))
+                if (persistMetrics) {
+                    recordLatency(appContext, cand.guid, res.elapsedMs, scanNetwork)
+                    recordThroughput(appContext, cand.guid, res.bytes, res.elapsedMs)
+                    recordTierOutcome(scanNetwork, cand.tier, wireBps, true)
+                }
+                return scoreVerifiedCandidate(cand, res.elapsedMs, res.bytes, wireBps)
+            }
+            recordProtocolProbe(cand.profile, ok = false, speedBps = 0L, delayMs = 0L, youtubeOk = false)
+            runCatching {
+                Log.w(
+                    LOG_TAG,
+                    "$stageLabel sing-box candidate failed payload verification: guid=${cand.guid} " +
+                        "type=${cand.profile.configType} code=${res?.code ?: -1} bytes=${res?.bytes ?: 0} " +
+                        "restricted=${res?.restricted ?: false} remarks='${cand.profile.remarks}'",
+                )
+            }
+            return null
+        }
+        val res = HotaruSingboxManager.probeConnectivity(
+            context = appContext,
+            profile = cand.profile,
+            urlString = payloadUrl,
+            timeoutMs = effectiveTimeout,
+        )
+        return if (res != null && (res.code == 204 || (res.code in 200..399 && !res.restricted)) && res.elapsedMs > 0L) {
+            if (persistMetrics) {
+                recordLatency(appContext, cand.guid, res.elapsedMs, scanNetwork)
+            }
+            scoreVerifiedCandidate(cand, res.elapsedMs, 0)
+        } else {
+            recordProtocolProbe(cand.profile, ok = false, speedBps = 0L, delayMs = 0L, youtubeOk = false)
+            runCatching {
+                Log.w(LOG_TAG, "$stageLabel sing-box candidate failed connectivity verification: guid=${cand.guid} type=${cand.profile.configType} remarks='${cand.profile.remarks}'")
+            }
+            null
+        }
+    }
+
     private suspend fun probeSingleCandidateForBatch(
         appContext: Context,
         cand: CandidatePotential,
@@ -4018,6 +5484,17 @@ object HotaruSmartEngine {
         stageLabel: String,
         isPayload: Boolean = true,
     ): VerifiedCandidate? {
+        if (EConfigType.usesSingbox(cand.profile.configType)) {
+            return probeSingboxCandidateForBatch(
+                appContext = appContext,
+                cand = cand,
+                scanNetwork = scanNetwork,
+                payloadUrl = payloadUrl,
+                timeoutMs = timeoutMs,
+                stageLabel = stageLabel,
+                isPayload = isPayload,
+            )
+        }
         if (isPayload) {
             val res = probePayloadOnDedicatedCore(appContext, cand.guid, payloadUrl, timeoutMs)
             if (res != null && res.validPayload &&
@@ -4170,7 +5647,7 @@ object HotaruSmartEngine {
     ): List<CandidatePotential> {
         // Sweep ALL non-blacklisted nodes in the pool directly on the user's ISP (0 reliance on US-East prebench MB/s!)
         val candidatePool = buildCandidatePotentials(appContext, guids, networkProfile, scanNetwork, nowMs)
-            .filter { it.tier != TransportTier.DIRECT_DPI_SHIELD && (it.tier != TransportTier.WARP_DEDICATED || it.potentialScore >= 10_000L) }
+            .filter { it.tier != TransportTier.DIRECT_DPI_SHIELD }
 
         val tcpTargets = candidatePool.filterNot {
             isUdpOrComplexType(it.profile.configType) || it.profile.alpn?.startsWith("h3") == true
@@ -4179,7 +5656,7 @@ object HotaruSmartEngine {
             it.tier == TransportTier.HYSTERIA2
         }.sortedByDescending { it.potentialScore }.take(2)
 
-        val sweepSem = Semaphore(64)
+        val sweepSem = Semaphore(STAGE1_CONCURRENCY)
         val firstPass = coroutineScope {
             tcpTargets.map { cand ->
                 async(Dispatchers.IO) {
@@ -4611,6 +6088,19 @@ object HotaruSmartEngine {
         MmkvManager.setSelectServer(winner.guid)
         MmkvManager.encodeSettings(AppConfig.PREF_HOTARU_LAST_WINNER_GUID, winner.guid)
         MmkvManager.encodeServerTestDelayMillis(winner.guid, winner.delayMs)
+        rankedWinners.filter { it.wireBps > 0L }.forEach { vc ->
+            recordProtocolProbe(
+                config = vc.profile,
+                ok = true,
+                speedBps = vc.wireBps,
+                delayMs = vc.delayMs,
+                youtubeOk = vc.youtubeOk,
+            )
+        }
+        finalizeProtocolHealthScan()
+        if (winner.wireBps <= 0L) {
+            markProtocolActiveConnecting(winner.profile, nowMs = nowMs)
+        }
         Log.i(
             LOG_TAG,
             "selectBestServer $stageLabel WINNER selected: guid=${winner.guid} delay=${winner.delayMs}ms score=${winner.finalScore} remarks='${winner.profile.remarks}' verifiedCount=${verifiedGuids.size} hotBackups=${peekHotBackupCount()}"
@@ -4890,6 +6380,7 @@ object HotaruSmartEngine {
         lastScanNetworkKey = scanNet
         val nowMs = System.currentTimeMillis()
         val blacklisted = activeBlacklistedSet(nowMs)
+        val activeLock = getProtocolLock()
         var picked: HotBackupEntry? = null
         while (true) {
             val candidate = popValidHotBackupEntry(
@@ -4900,7 +6391,12 @@ object HotaruSmartEngine {
                 hydrateFromStorage = true,
             ) ?: break
             val prof = MmkvManager.decodeServerConfig(candidate.guid)
-            if (prof != null && EConfigType.isHotaruSupported(prof.configType)) {
+            val lockOk = when (activeLock) {
+                "auto" -> true
+                PROTOCOL_LOCK_SOS_BYEDPI -> prof != null && isByeDpiSosProfile(prof)
+                else -> prof != null && !isByeDpiSosProfile(prof) && classifyProtocolFamily(prof).key == activeLock
+            }
+            if (prof != null && isHotaruSelectableProfile(prof) && lockOk) {
                 picked = candidate
                 break
             }
@@ -4959,7 +6455,12 @@ object HotaruSmartEngine {
         }
 
         val nowMs = System.currentTimeMillis()
-        val allGuids = loadCandidateGuids()
+        val activeLock = getProtocolLock()
+        val allGuids = loadCandidateGuids().filter { guid ->
+            if (activeLock == "auto") return@filter true
+            val cfg = runCatching { MmkvManager.decodeServerConfig(guid) }.getOrNull()
+            cfg != null && classifyProtocolFamily(cfg).key == activeLock
+        }
         val rawVerified = getVerifiedServerGuids().filter { guid ->
             guid in allGuids && MmkvManager.decodeServerConfig(guid) != null
         }
@@ -5022,6 +6523,7 @@ object HotaruSmartEngine {
                     runBlocking(Dispatchers.IO) {
                         val failoverStartedMs = monotonicNowMs()
                         val failoverBudgetMs = FAILOVER_STRATIFIED_BUDGET_MS
+                        val failoverDeadlineElapsedAtMs = android.os.SystemClock.elapsedRealtime() + failoverBudgetMs
                         val allPotentials = buildCandidatePotentials(
                             appContext = appContext,
                             guids = candidateGuids,
@@ -5077,7 +6579,7 @@ object HotaruSmartEngine {
                                 // mark session-rejected across ALL waves (including Wave 1) so
                                 // subsequent failover cycles advance to untested nodes.
                                 blacklistOnFailure = false,
-                                deadlineElapsedAtMs = failoverStartedMs + failoverBudgetMs,
+                                deadlineElapsedAtMs = failoverDeadlineElapsedAtMs,
                             )
                             if (outcome.failedGuids.isNotEmpty()) {
                                 markScanRejectedBatch(outcome.failedGuids)
@@ -5153,6 +6655,7 @@ object HotaruSmartEngine {
             blacklisted = activeBlacklistedSet(nowMs),
         )
         persistVerifiedGuids(remainingQueue, System.currentTimeMillis())
+        applyWinningVariantToProfile(verifiedNextGuid)
         MmkvManager.setSelectServer(verifiedNextGuid)
         MmkvManager.encodeSettings(AppConfig.PREF_HOTARU_LAST_WINNER_GUID, verifiedNextGuid)
         if (verifiedDelay > 0L) {
@@ -5242,21 +6745,42 @@ object HotaruSmartEngine {
         suspend fun benchmarkOne(vc: VerifiedCandidate, port: Int): VerifiedCandidate? {
             if (!requirePayload) {
                 val conn = HotaruTunnelProbe.connectivity(port)
-                if (conn.code != 204) return null
+                if (conn.code != 204) {
+                    recordProtocolProbe(vc.profile, ok = false, speedBps = 0L, delayMs = 0L, youtubeOk = false)
+                    return null
+                }
                 recordLatency(appContext, vc.guid, conn.elapsedMs, scanNetwork)
                 return vc.copy(delayMs = conn.elapsedMs)
             }
-            val tp = HotaruTunnelProbe.throughput(port)
-            if (!HotaruHealthPolicy.isSustainedStreamHealthy(tp.validPayload, tp.bytes, tp.elapsedMs)) return null
-            val ytOk = HotaruTunnelProbe.youtubeReachable(port, timeoutMs = 4500L)
+            val (tp, ytOk) = coroutineScope {
+                val tpDef = async {
+                    HotaruTunnelProbe.throughput(
+                        port = port,
+                        targetBytes = HotaruHealthPolicy.SUSTAINED_PAYLOAD_BYTES,
+                        attemptTimeoutMs = 5_000L,
+                        maxAttempts = 2,
+                    )
+                }
+                val ytDef = async { HotaruTunnelProbe.youtubeReachable(port, timeoutMs = 4_500L) }
+                tpDef.await() to ytDef.await()
+            }
+            if (!HotaruHealthPolicy.isSustainedStreamHealthy(tp.validPayload, tp.bytes, tp.elapsedMs)) {
+                recordProtocolProbe(vc.profile, ok = false, speedBps = 0L, delayMs = 0L, youtubeOk = ytOk)
+                return null
+            }
             val wireBps = HotaruHealthPolicy.bytesPerSecond(tp.bytes, tp.elapsedMs.coerceAtLeast(10L))
             val totalBps = wireBps
             val effectiveBps = wireBps
-            if (effectiveBps < 32_000L) return null
+            val minSustainedBps = if (isEmergencyModeEnabled()) 8_192L else HotaruHealthPolicy.FAST_BYTES_PER_SECOND
+            if (effectiveBps < minSustainedBps) {
+                recordProtocolProbe(vc.profile, ok = false, speedBps = effectiveBps, delayMs = vc.delayMs, youtubeOk = ytOk)
+                return null
+            }
             val pingMs = vc.delayMs.coerceAtLeast(1L)
             recordLatency(appContext, vc.guid, pingMs, scanNetwork)
             recordThroughput(appContext, vc.guid, tp.bytes, tp.elapsedMs)
             recordTierOutcome(scanNetwork, vc.tier, effectiveBps, true)
+            recordProtocolProbe(vc.profile, ok = true, speedBps = effectiveBps, delayMs = pingMs, youtubeOk = ytOk)
             val cp = CandidatePotential(
                 guid = vc.guid,
                 profile = vc.profile,
@@ -5296,7 +6820,22 @@ object HotaruSmartEngine {
                     scope.launch {
                         val p = portsByGuid[vc.guid]
                         if (p == null) {
-                            chan.trySend(Triple(vc.guid, null, false))
+                            if (EConfigType.usesSingbox(vc.profile.configType)) {
+                                finalistSem.withPermit {
+                                    var executed = false
+                                    val res = HotaruSingboxManager.withEphemeralProbe(appContext, vc.profile) { sbPort ->
+                                        executed = true
+                                        benchmarkOne(vc, sbPort)
+                                    }
+                                    if (!executed) {
+                                        recordProtocolProbe(vc.profile, ok = false, speedBps = 0L, delayMs = 0L, youtubeOk = false)
+                                    }
+                                    currentCoroutineContext().ensureActive()
+                                    chan.trySend(Triple(vc.guid, res, true))
+                                }
+                            } else {
+                                chan.trySend(Triple(vc.guid, null, false))
+                            }
                             return@launch
                         }
                         finalistSem.withPermit {
@@ -5338,6 +6877,26 @@ object HotaruSmartEngine {
             } else {
                 for (vc in finalists) {
                     currentCoroutineContext().ensureActive()
+                    if (EConfigType.usesSingbox(vc.profile.configType)) {
+                        var executed = false
+                        val res = HotaruSingboxManager.withEphemeralProbe(appContext, vc.profile) { sbPort ->
+                            executed = true
+                            benchmarkOne(vc, sbPort)
+                        }
+                        if (!executed) {
+                            recordProtocolProbe(vc.profile, ok = false, speedBps = 0L, delayMs = 0L, youtubeOk = false)
+                        }
+                        if (res != null) {
+                            clearScanRejected(res.guid)
+                            verified.add(res)
+                        } else {
+                            rejectFinalist(vc, "singbox false/stalled")
+                        }
+                        if (verified.size >= 2 && verified.any { it.wireBps >= FAST_ENOUGH_FINALIST_WIRE_BPS }) {
+                            break
+                        }
+                        continue
+                    }
                     val baseCfg = CoreConfigManager.getV2rayConfig4Speedtest(appContext, vc.guid)
                     val ephemeralPort = runCatching { java.net.ServerSocket(0).use { it.localPort } }.getOrDefault(0)
                     val socksCfg = if (baseCfg.status && ephemeralPort > 0) {
@@ -5429,11 +6988,24 @@ object HotaruSmartEngine {
         testUrl: String = STAGE3_PRIMARY_URL,
         timeoutMs: Long = 4500L,
     ): Long = withContext(Dispatchers.IO) {
+        val profile = MmkvManager.decodeServerConfig(guid) ?: return@withContext -1L
+        val effectiveTimeout = timeoutMs.coerceAtLeast(4000L)
+        if (EConfigType.usesSingbox(profile.configType)) {
+            val res = HotaruSingboxManager.probeConnectivity(
+                context = context,
+                profile = profile,
+                urlString = testUrl,
+                timeoutMs = effectiveTimeout,
+            )
+            return@withContext if (res != null && (res.code == 204 || (res.code in 200..399 && !res.restricted)) && res.elapsedMs > 0L) {
+                res.elapsedMs
+            } else {
+                -1L
+            }
+        }
         runCatching { CoreNativeManager.initCoreEnv(context) }
         val configResult = CoreConfigManager.getV2rayConfig4Speedtest(context, guid)
         if (!configResult.status) return@withContext -1L
-        val profile = MmkvManager.decodeServerConfig(guid) ?: return@withContext -1L
-        val effectiveTimeout = timeoutMs.coerceAtLeast(4000L)
         val primaryDelay = RealPingExecutionLimiter.run(profile.configType) {
             withTimeoutOrNull(effectiveTimeout) {
                 suspendCancellableCoroutine { cont ->
@@ -5520,12 +7092,18 @@ object HotaruSmartEngine {
 
     private fun loadCandidateGuids(): List<String> {
         val hotaruList = MmkvManager.decodeServerList(AppConfig.HOTARU_SUB_ID)
-        val raw = if (hotaruList.isNotEmpty()) hotaruList else MmkvManager.decodeAllServerList()
+        val userList = MmkvManager.decodeServerList("")
+        val raw = when {
+            hotaruList.isNotEmpty() || userList.isNotEmpty() -> (userList + hotaruList).distinct()
+            else -> MmkvManager.decodeAllServerList()
+        }
         // Legacy WireGuard/Hysteria2/MASQUE/Outline profiles may still exist in
         // MMKV after an upgrade. Never let them reach the selector or failover.
+        // Also enforce strict Emergency-Mode isolation for SOS ByeDPI per GEMINI.md Rule #1.
+        val emergencyAllowed = isEmergencyModeEnabled()
         return raw.filter { guid ->
-            val type = MmkvManager.decodeServerConfig(guid)?.configType
-            EConfigType.isHotaruSupported(type)
+            val cfg = MmkvManager.decodeServerConfig(guid)
+            isHotaruSelectableProfile(cfg, emergencyAllowed = emergencyAllowed)
         }
     }
 
@@ -5683,14 +7261,26 @@ object HotaruSmartEngine {
     }
 
     internal fun classifyTransportTier(profile: ProfileItem): TransportTier {
+        if (isWarpInWarpProfile(profile) || isAetherMasqueProfile(profile)) {
+            return TransportTier.WARP_DEDICATED
+        }
         if (profile.configType == EConfigType.CUSTOM_OUTBOUND ||
             profile.remarks.orEmpty().contains("Direct DPI", ignoreCase = true) ||
             profile.remarks.orEmpty().contains("Zapret", ignoreCase = true)
         ) {
             return TransportTier.DIRECT_DPI_SHIELD
         }
-        if (profile.configType == EConfigType.HYSTERIA2 || profile.configType == EConfigType.HYSTERIA) {
+        if (profile.configType == EConfigType.HYSTERIA2 ||
+            profile.configType == EConfigType.HYSTERIA ||
+            profile.configType == EConfigType.TUIC
+        ) {
             return TransportTier.HYSTERIA2
+        }
+        if (profile.configType == EConfigType.WIREGUARD || profile.configType == EConfigType.MASQUE) {
+            return TransportTier.WARP_DEDICATED
+        }
+        if (profile.configType == EConfigType.ANYTLS || profile.configType == EConfigType.SHADOWTLS) {
+            return TransportTier.REALITY_VISION
         }
         if (!EConfigType.isHotaruSupported(profile.configType)) {
             return TransportTier.MULTI_PROTO
@@ -5864,9 +7454,9 @@ object HotaruSmartEngine {
             emptyList()
         }
         val extraChannels = listOf(
-            "https://cdn.statically.io/gh/TheHunterX/pkg-cache-assets/main/a/d1114ef87b4558dd.dat",
-            "https://rawcdn.githack.com/TheHunterX/pkg-cache-assets/main/a/d1114ef87b4558dd.dat",
-            "https://ghproxy.net/https://raw.githubusercontent.com/TheHunterX/pkg-cache-assets/main/a/d1114ef87b4558dd.dat",
+            "https://cdn.statically.io/gh/OneForAllHub/HotaruNet-Feed-Example/main/a/feed.dat",
+            "https://rawcdn.githack.com/OneForAllHub/HotaruNet-Feed-Example/main/a/feed.dat",
+            "https://ghproxy.net/https://raw.githubusercontent.com/OneForAllHub/HotaruNet-Feed-Example/main/a/feed.dat",
         )
         // `cdn.jsdelivr.net@main` can keep serving an old blob after a publish
         // (edge cache lag). Give raw GitHub and fastly.jsdelivr.net a head start
@@ -5879,9 +7469,9 @@ object HotaruSmartEngine {
             null
         }
         val hardcodedRaw =
-            "https://raw.githubusercontent.com/TheHunterX/pkg-cache-assets/main/a/d1114ef87b4558dd.dat"
+            "https://raw.githubusercontent.com/OneForAllHub/HotaruNet-Feed-Example/main/a/feed.dat"
         val hardcodedGithubRaw =
-            "https://github.com/TheHunterX/pkg-cache-assets/raw/main/a/d1114ef87b4558dd.dat"
+            "https://github.com/OneForAllHub/HotaruNet-Feed-Example/raw/main/a/feed.dat"
         val urls = (
             listOf(hardcodedRaw, hardcodedGithubRaw) +
                 listOfNotNull(rawMirror, fastlyMirror) +
@@ -6124,7 +7714,16 @@ object HotaruSmartEngine {
     internal fun isCleanHarvestUri(uri: String): Boolean {
         val lower = uri.lowercase()
         val scheme = lower.substringBefore("://", "")
-        if (scheme !in setOf("vless", "vmess", "trojan", "ss", "hysteria2", "hy2")) {
+        if (scheme !in setOf(
+                "vless", "vmess", "trojan", "ss",
+                "hysteria2", "hy2", "hysteria",
+                "tuic", "anytls", "shadowtls",
+                "wireguard", "wg", "awg", "masque",
+            )
+        ) {
+            return false
+        }
+        if (lower.contains("outline=1") || lower.contains("prefix=")) {
             return false
         }
         if (lower.contains("v2raynplus") || lower.contains("127.0.0.1") || lower.contains("@[")) {
@@ -6132,9 +7731,6 @@ object HotaruSmartEngine {
         }
         val (parsedHost, _) = extractHostAndRemarksForHarvest(uri)
         if (isExcludedSelfHostOrSubnet(parsedHost)) {
-            return false
-        }
-        if (lower.contains("security=reality") && lower.contains("allowinsecure=1")) {
             return false
         }
         return true
@@ -6195,7 +7791,8 @@ object HotaruSmartEngine {
         return "$host:$port:$net"
     }
 
-    private fun isBogusOrFragileConfig(profile: ProfileItem): Boolean {
+    internal fun isBogusOrFragileConfig(profile: ProfileItem): Boolean {
+        if (isByeDpiSosProfile(profile) || isWarpInWarpProfile(profile) || isAetherMasqueProfile(profile)) return false
         if (!EConfigType.isHotaruSupported(profile.configType)) return true
         val srv = profile.server?.trim().orEmpty()
         if (isExcludedSelfHostOrSubnet(srv)) return true
@@ -6215,9 +7812,11 @@ object HotaruSmartEngine {
     }
 
     private fun isUdpOrComplexType(type: EConfigType): Boolean {
-        // Hysteria2 is UDP/QUIC and needs its own wildcard slot; WireGuard and
-        // MASQUE remain removed.
-        return type == EConfigType.HYSTERIA2 || type == EConfigType.HYSTERIA
+        return type == EConfigType.HYSTERIA2 ||
+            type == EConfigType.HYSTERIA ||
+            type == EConfigType.TUIC ||
+            type == EConfigType.WIREGUARD ||
+            type == EConfigType.MASQUE
     }
 
     private fun computeProtocolAdjustment(type: EConfigType, security: String?, port: Int): Long {

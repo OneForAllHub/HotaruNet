@@ -3,6 +3,8 @@
 //! Warm Fast-Reconnect, Live Route Switching, Per-App Direct Bypass,
 //! Live Watchdog failover, Anti-Sniff feed updates, and HMAC-signed telemetry.
 
+pub mod aether_manager;
+pub mod byedpi_sos;
 pub mod config;
 pub mod crypto_http;
 pub mod ffi_core;
@@ -16,11 +18,11 @@ pub mod storage;
 pub mod telemetry;
 pub mod tun_win;
 pub mod updater;
-
+pub mod warp_serverless;
 pub mod watchdog;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
@@ -31,7 +33,7 @@ use crate::network::detect_physical_network;
 use crate::proxy_win::{disable_system_proxy, enable_system_proxy, recover_if_dirty};
 use crate::smart_engine::{
     blacklist_guid, current_connect_stage, current_pool_count, current_startup_scan_status,
-    peek_cached_verified, peek_ready_startup_winner, refresh_subscription_silently,
+    peek_cached_verified_for_network, peek_ready_startup_winner, refresh_subscription_silently,
     reverify_candidates_for_failover, select_best_server, set_connect_stage,
 };
 use crate::storage::{mutate_state, with_state, SplitTunnelMode, TunnelMode};
@@ -62,12 +64,18 @@ pub fn select_available_local_ports() -> (u16, u16) {
             return (base, base + 1);
         }
     }
-    let socks = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .and_then(|l| l.local_addr())
+    // Hold the first ephemeral socket open while binding the second so the OS
+    // cannot assign the same port to both SOCKS and HTTP listeners.
+    let socks_listener = std::net::TcpListener::bind(("127.0.0.1", 0)).ok();
+    let http_listener = std::net::TcpListener::bind(("127.0.0.1", 0)).ok();
+    let socks = socks_listener
+        .as_ref()
+        .and_then(|l| l.local_addr().ok())
         .map(|a| a.port())
         .unwrap_or(DEFAULT_SOCKS_PORT);
-    let http = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .and_then(|l| l.local_addr())
+    let http = http_listener
+        .as_ref()
+        .and_then(|l| l.local_addr().ok())
         .map(|a| a.port())
         .unwrap_or(DEFAULT_HTTP_PORT);
     (socks, http)
@@ -80,6 +88,8 @@ pub struct UiSettingsSnapshot {
     pub first_connect_guide_shown: bool,
     pub tunnel_mode: TunnelMode,
     pub gaming_mode: bool,
+    pub protocol_lock: String,
+    pub emergency_mode: bool,
     pub direct_apps_enabled: bool,
     pub direct_apps: Vec<String>,
     pub split_tunnel_mode: SplitTunnelMode,
@@ -98,8 +108,12 @@ pub struct HotaruEngine {
     is_switching: Arc<AtomicBool>,
     using_remote_tun: Arc<AtomicBool>,
     remote_tun_inflight: Arc<AtomicBool>,
+    remote_status_misses: Arc<AtomicU32>,
+    disconnecting: Arc<AtomicBool>,
     cancel_flag: Arc<AtomicBool>,
     op_epoch: Arc<AtomicU64>,
+    watchdog_session: Arc<AtomicU64>,
+    watchdog_reset_epoch: Arc<AtomicU64>,
     switch_mutex: Arc<AsyncMutex<()>>,
     active_mode: Arc<Mutex<TunnelMode>>,
     active_socks_port: Arc<AtomicU16>,
@@ -129,6 +143,15 @@ impl HotaruEngine {
                 let _ = lib.init_env(&crate::geo_updater::writable_assets_dir());
             }
         }
+        // Linux builds do not support the Windows Wintun TUN service. Migrate any stale
+        // persisted `tun` selection back to System Proxy so the app never boots into a
+        // mode whose Connect always fails.
+        if !cfg!(windows) {
+            let saved = with_state(|s| s.tunnel_mode);
+            if saved == TunnelMode::Tun {
+                mutate_state(|s| s.tunnel_mode = TunnelMode::SystemProxy);
+            }
+        }
         let saved_mode = with_state(|s| s.tunnel_mode);
         let (init_socks, init_http) = select_available_local_ports();
         Self {
@@ -137,8 +160,12 @@ impl HotaruEngine {
             is_switching: Arc::new(AtomicBool::new(false)),
             using_remote_tun: Arc::new(AtomicBool::new(false)),
             remote_tun_inflight: Arc::new(AtomicBool::new(false)),
+            remote_status_misses: Arc::new(AtomicU32::new(0)),
+            disconnecting: Arc::new(AtomicBool::new(false)),
             cancel_flag: Arc::new(AtomicBool::new(false)),
             op_epoch: Arc::new(AtomicU64::new(0)),
+            watchdog_session: Arc::new(AtomicU64::new(0)),
+            watchdog_reset_epoch: Arc::new(AtomicU64::new(0)),
             switch_mutex: Arc::new(AsyncMutex::new(())),
             active_mode: Arc::new(Mutex::new(saved_mode)),
             active_socks_port: Arc::new(AtomicU16::new(init_socks)),
@@ -167,6 +194,8 @@ impl HotaruEngine {
             first_connect_guide_shown,
             tunnel_mode,
             gaming_mode,
+            protocol_lock,
+            emergency_mode,
             direct_apps_enabled,
             direct_apps,
             split_tunnel_mode,
@@ -179,6 +208,8 @@ impl HotaruEngine {
                 s.first_connect_guide_shown,
                 s.tunnel_mode,
                 s.gaming_mode,
+                smart_engine::normalize_protocol_lock(&s.protocol_lock),
+                s.emergency_mode,
                 s.direct_apps_enabled,
                 s.direct_apps.clone(),
                 s.effective_split_tunnel_mode(),
@@ -192,6 +223,8 @@ impl HotaruEngine {
             first_connect_guide_shown,
             tunnel_mode,
             gaming_mode,
+            protocol_lock,
+            emergency_mode,
             direct_apps_enabled,
             direct_apps,
             split_tunnel_mode,
@@ -213,6 +246,25 @@ impl HotaruEngine {
         self.settings()
     }
 
+    pub fn set_protocol_lock(&self, lock: &str) -> UiSettingsSnapshot {
+        let norm = smart_engine::normalize_protocol_lock(lock);
+        mutate_state(|s| s.protocol_lock = norm);
+        self.settings()
+    }
+
+    pub fn set_emergency_mode(&self, enabled: bool) -> UiSettingsSnapshot {
+        mutate_state(|s| {
+            s.emergency_mode = enabled;
+            if !enabled && s.protocol_lock == smart_engine::PROTOCOL_LOCK_SOS_BYEDPI {
+                s.protocol_lock = "auto".to_string();
+            }
+        });
+        if !enabled {
+            crate::byedpi_sos::stop_byedpi_sos();
+        }
+        self.settings()
+    }
+
     pub fn set_language(&self, lang: &str) {
         let clean = if lang == "fa" { "fa" } else { "en" };
         mutate_state(|s| {
@@ -230,6 +282,13 @@ impl HotaruEngine {
         mutate_state(|s| s.first_connect_guide_shown = true);
     }
 
+    pub fn record_successful_connect(&self) -> u32 {
+        mutate_state(|s| {
+            s.successful_connect_count = s.successful_connect_count.saturating_add(1);
+            s.successful_connect_count
+        })
+    }
+
     pub fn mark_security_notice_shown(&self) {
         mutate_state(|s| s.security_notice_shown = true);
     }
@@ -237,6 +296,12 @@ impl HotaruEngine {
     pub fn set_tunnel_mode(&self, mode: TunnelMode) -> Result<(), String> {
         if self.is_running.load(Ordering::Relaxed) || self.is_optimizing.load(Ordering::Relaxed) {
             return Err("Disconnect before switching tunnel mode".to_string());
+        }
+        if mode == TunnelMode::Tun && !cfg!(windows) {
+            return Err(
+                "TUN Mode is only available on Windows; use System Proxy or No Proxy mode on Linux."
+                    .to_string(),
+            );
         }
         mutate_state(|s| s.tunnel_mode = mode);
         Ok(())
@@ -352,12 +417,17 @@ impl HotaruEngine {
         // App launch must see the newest published feed, not wait for the
         // 10/30-minute freshness gate.
         let _ = refresh_subscription_silently(true).await;
+        crate::smart_engine::seed_protocol_health_matrix(
+            &crate::smart_engine::load_pool_profiles(),
+            false,
+        );
         self.refresh_idle_stats().await;
     }
 
     pub async fn snapshot(&self) -> IpcStatusSnapshot {
         if self.using_remote_tun.load(Ordering::SeqCst) {
             if let Some(mut snap) = remote_status_tun().await {
+                self.remote_status_misses.store(0, Ordering::SeqCst);
                 snap.mode = TunnelMode::Tun;
                 if snap.listen_ip.is_empty() {
                     snap.listen_ip = DEFAULT_LISTEN_IP.to_string();
@@ -392,6 +462,21 @@ impl HotaruEngine {
                     }
                 }
                 return snap;
+            } else {
+                // The helper/service pipe disappeared. Do not stay "CONNECTED" forever:
+                // after two consecutive missed status polls, clear the remote session and
+                // fall through to the local error snapshot.
+                let misses = self.remote_status_misses.fetch_add(1, Ordering::SeqCst) + 1;
+                if misses >= 2 {
+                    self.using_remote_tun.store(false, Ordering::SeqCst);
+                    self.is_running.store(false, Ordering::SeqCst);
+                    self.is_optimizing.store(false, Ordering::SeqCst);
+                    self.remote_tun_inflight.store(false, Ordering::SeqCst);
+                    set_self_connected(false);
+                    *self.last_error.lock().unwrap() = Some(
+                        "TUN helper connection lost. Click Connect to retry.".to_string(),
+                    );
+                }
             }
         }
 
@@ -432,7 +517,6 @@ impl HotaruEngine {
                 None => (String::new(), String::new()),
             }
         };
-        let active_country = crate::smart_engine::country_from_remarks(&active_remark);
         let err = self.last_error.lock().unwrap().clone();
         let state = if running {
             "connected"
@@ -468,7 +552,6 @@ impl HotaruEngine {
             http_port: self.active_http_port(),
             active_remark,
             active_method,
-            active_country,
             network_summary_en: summary_en,
             network_summary_fa: summary_fa,
             mtu: eff_mtu,
@@ -482,11 +565,16 @@ impl HotaruEngine {
             scan_running,
             scan_done,
             healthy_count,
+            protocol_health: smart_engine::current_protocol_health_matrix(),
             error_message: err,
+            service_protocol: 0,
         }
     }
 
     pub async fn toggle(&self) -> Result<IpcStatusSnapshot, String> {
+        if self.disconnecting.load(Ordering::SeqCst) {
+            return Ok(self.snapshot().await);
+        }
         if self.is_running.load(Ordering::SeqCst) || self.is_optimizing.load(Ordering::SeqCst) {
             return self.disconnect().await;
         }
@@ -523,7 +611,7 @@ impl HotaruEngine {
         {
             return Ok(self.snapshot().await);
         }
-        let _sw_guard = OptimizingResetGuard(self.is_switching.clone());
+        let _sw_guard = OptimizingResetGuard::plain(self.is_switching.clone());
         let _switch_lock = self.switch_mutex.lock().await;
         if !self.is_running.load(Ordering::SeqCst) {
             return Err("Tunnel is not active".to_string());
@@ -551,12 +639,13 @@ impl HotaruEngine {
         let mut next_choice =
             crate::smart_engine::pop_hot_backup(Some(prev_guid.as_str()), &net_now.network_key);
         if next_choice.is_none() {
-            let cached_cands = peek_cached_verified(
+            let cached_cands = peek_cached_verified_for_network(
                 if prev_guid.is_empty() {
                     None
                 } else {
                     Some(prev_guid.as_str())
                 },
+                &net_now.network_key,
                 6,
             );
             next_choice =
@@ -648,6 +737,9 @@ impl HotaruEngine {
         }
         // Manual Switch Route is not a failure of the previous node; restore it for later use.
         crate::smart_engine::unblacklist_guid(&prev_guid);
+        if !next_p.is_aether_masque() {
+            crate::aether_manager::stop_aether();
+        }
 
         let next_guid = next_p.guid.clone();
         mutate_state(|s| s.last_winner_guid = next_guid.clone());
@@ -656,6 +748,9 @@ impl HotaruEngine {
         if let Some(wd_prof) = self.watchdog_profile.lock().unwrap().as_ref() {
             *wd_prof.lock().unwrap() = next_p;
         }
+        // Bump the reset generation *and* notify: the generation is checked after probes,
+        // so a reset arriving while the watchdog is blocked in a probe is never lost.
+        self.watchdog_reset_epoch.fetch_add(1, Ordering::SeqCst);
         if let Some(rst) = self.watchdog_reset.lock().unwrap().as_ref() {
             rst.notify_waiters();
         }
@@ -682,6 +777,15 @@ impl HotaruEngine {
         if self.is_running.load(Ordering::SeqCst) {
             return Ok(self.snapshot().await);
         }
+        if self.disconnecting.load(Ordering::SeqCst) {
+            return Ok(self.snapshot().await);
+        }
+        if mode == TunnelMode::Tun && !cfg!(windows) {
+            return Err(
+                "TUN Mode is only available on Windows; use System Proxy or No Proxy mode on Linux."
+                    .to_string(),
+            );
+        }
 
         *self.last_error.lock().unwrap() = None;
         let my_epoch = self.op_epoch.fetch_add(1, Ordering::SeqCst) + 1;
@@ -696,7 +800,11 @@ impl HotaruEngine {
             {
                 return Ok(self.snapshot().await);
             }
-            let _guard = OptimizingResetGuard(self.is_optimizing.clone());
+            let _guard = OptimizingResetGuard::with_epoch(
+                self.is_optimizing.clone(),
+                self.op_epoch.clone(),
+                my_epoch,
+            );
             let _stage_guard = ConnectStageResetGuard;
             set_connect_stage("updating_nodes");
             let (direct_apps_enabled, direct_apps, split_mode) = with_state(|s| {
@@ -707,11 +815,23 @@ impl HotaruEngine {
                 )
             });
             self.remote_tun_inflight.store(true, Ordering::SeqCst);
+            // If the GUI startup scan already verified a winner on this network, hand its GUID
+            // to the service so TUN does not repeat a full 60-75s scan in another process.
+            let net_now = detect_physical_network();
+            let startup_ready = peek_ready_startup_winner(&net_now.network_key);
+            let preferred_guid = startup_ready.as_ref().map(|s| s.winner.guid.clone());
+            let preferred_delay_ms = startup_ready.as_ref().map(|s| s.delay_ms);
+            // Release any local helper processes spawned during GUI startup scan so the
+            // elevated TUN service owns the sole Aether/ByeDPI instance on port 10891.
+            crate::aether_manager::stop_aether();
+            crate::byedpi_sos::stop_byedpi_sos();
             let res = remote_connect_tun(
                 force_rescan,
                 direct_apps_enabled,
                 direct_apps,
                 split_mode,
+                preferred_guid,
+                preferred_delay_ms,
                 &self.cancel_flag,
             )
             .await;
@@ -724,6 +844,7 @@ impl HotaruEngine {
                         let _ = remote_disconnect_tun().await;
                         return Err("Cancelled".to_string());
                     }
+                    self.remote_status_misses.store(0, Ordering::SeqCst);
                     self.using_remote_tun.store(true, Ordering::SeqCst);
                     self.is_running.store(snap.is_running, Ordering::SeqCst);
                     set_self_connected(snap.is_running);
@@ -731,6 +852,12 @@ impl HotaruEngine {
                     Ok(snap)
                 }
                 Err(e) => {
+                    // The pipe client may time out while the elevated service is still
+                    // scanning/starting TUN. Ask it to cancel/disconnect in the background
+                    // so it never leaves an untracked TUN running after the UI shows an error.
+                    tokio::spawn(async move {
+                        let _ = remote_disconnect_tun().await;
+                    });
                     if !self.cancel_flag.load(Ordering::SeqCst)
                         && self.op_epoch.load(Ordering::SeqCst) == my_epoch
                     {
@@ -741,7 +868,7 @@ impl HotaruEngine {
             };
         }
 
-        self.connect_local_with_epoch(mode, force_rescan, my_epoch).await
+        self.connect_local_with_epoch(mode, force_rescan, my_epoch, None).await
     }
 
     pub async fn connect_local(
@@ -750,7 +877,21 @@ impl HotaruEngine {
         force_rescan: bool,
     ) -> Result<IpcStatusSnapshot, String> {
         let my_epoch = self.op_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-        self.connect_local_with_epoch(mode, force_rescan, my_epoch).await
+        self.connect_local_with_epoch(mode, force_rescan, my_epoch, None).await
+    }
+
+    /// Used by the elevated TUN service: if the desktop app's verified Startup Scan winner
+    /// is supplied, use it directly instead of repeating the full selection scan.
+    pub async fn connect_local_with_preferred(
+        &self,
+        mode: TunnelMode,
+        force_rescan: bool,
+        preferred_guid: Option<String>,
+        preferred_delay_ms: Option<i64>,
+    ) -> Result<IpcStatusSnapshot, String> {
+        let my_epoch = self.op_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let preferred = preferred_guid.map(|g| (g, preferred_delay_ms.unwrap_or(0).max(0)));
+        self.connect_local_with_epoch(mode, force_rescan, my_epoch, preferred).await
     }
 
     async fn connect_local_with_epoch(
@@ -758,9 +899,19 @@ impl HotaruEngine {
         mode: TunnelMode,
         force_rescan: bool,
         my_epoch: u64,
+        preferred: Option<(String, i64)>,
     ) -> Result<IpcStatusSnapshot, String> {
         if self.is_running.load(Ordering::SeqCst) {
             return Ok(self.snapshot().await);
+        }
+        if self.disconnecting.load(Ordering::SeqCst) {
+            return Err("Disconnect in progress".to_string());
+        }
+        if mode == TunnelMode::Tun && !cfg!(windows) {
+            return Err(
+                "TUN Mode is only available on Windows; use System Proxy or No Proxy mode on Linux."
+                    .to_string(),
+            );
         }
         // The elevated TUN service calls connect_local directly (not connect),
         // and disconnect() leaves cancel_flag=true. Reset it here or every
@@ -774,7 +925,11 @@ impl HotaruEngine {
         {
             return Ok(self.snapshot().await);
         }
-        let _opt_guard = OptimizingResetGuard(self.is_optimizing.clone());
+        let _opt_guard = OptimizingResetGuard::with_epoch(
+            self.is_optimizing.clone(),
+            self.op_epoch.clone(),
+            my_epoch,
+        );
         let _stage_guard = ConnectStageResetGuard;
         *self.active_mode.lock().unwrap() = mode;
 
@@ -800,7 +955,60 @@ impl HotaruEngine {
             None
         };
 
-        let sel = if let Some(ready) = peek_ready_startup_winner(&net_info.network_key) {
+        // Reuse a fresh, fully verified Startup Scan winner even on a user Connect tap —
+        // EXCEPT in Gaming Mode, which must always run its dedicated low-latency shortlist
+        // and 10s stability check rather than reusing a throughput-ranked startup winner.
+        let is_gaming_mode = with_state(|s| s.gaming_mode);
+        let mut cached_startup = if is_gaming_mode {
+            None
+        } else {
+            peek_ready_startup_winner(&net_info.network_key)
+        };
+        if !is_gaming_mode && cached_startup.is_none() {
+            // TUN service: GUI passed the verified startup-scan winner over IPC.
+            let protocol_lock = with_state(|s| {
+                crate::smart_engine::normalize_protocol_lock(&s.protocol_lock)
+            });
+            if let Some((guid, delay_ms)) = preferred {
+                if guid == "hotaru_aether_masque"
+                    && (protocol_lock == "auto" || protocol_lock == "warp_masque")
+                {
+                    let nk = net_info.network_key.clone();
+                    if let Ok(Ok(aether_port)) = tokio::task::spawn_blocking(move || {
+                        crate::aether_manager::start_aether_for_network(None, &nk, None, 12_000)
+                    })
+                    .await
+                    {
+                        cached_startup = Some(crate::smart_engine::SelectionResult {
+                            winner: crate::config::create_aether_masque_profile(aether_port),
+                            delay_ms,
+                            speed_bps: 0,
+                            network: net_info.clone(),
+                            pool_count: crate::smart_engine::current_pool_count(),
+                            warm_hit: true,
+                        });
+                    }
+                } else if let Some(profile) = crate::smart_engine::load_pool_profiles()
+                    .into_iter()
+                    .find(|p| {
+                        p.guid == guid
+                            && (protocol_lock == "auto"
+                                || crate::smart_engine::classify_protocol_family(p)
+                                    == protocol_lock.as_str())
+                    })
+                {
+                    cached_startup = Some(crate::smart_engine::SelectionResult {
+                        winner: profile,
+                        delay_ms,
+                        speed_bps: 0,
+                        network: net_info.clone(),
+                        pool_count: crate::smart_engine::current_pool_count(),
+                        warm_hit: true,
+                    });
+                }
+            }
+        }
+        let mut sel = if let Some(ready) = cached_startup {
             ready
         } else {
             match select_best_server(force_rescan, bind_if.as_deref(), &self.cancel_flag).await {
@@ -815,6 +1023,62 @@ impl HotaruEngine {
                 }
             }
         };
+
+        // Guard against stale Startup Scan winners whose local helper process (aether.exe /
+        // ciadpi.exe) was stopped on a previous Disconnect: ensure it is alive on its live port
+        // before starting Xray, or fall back cleanly to a fresh selection.
+        if sel.winner.is_aether_masque() {
+            let live_port = if let Some(p) = crate::aether_manager::active_aether_port() {
+                Some(p)
+            } else {
+                let nk = sel.network.network_key.clone();
+                tokio::task::spawn_blocking(move || {
+                    crate::aether_manager::start_aether_for_network(None, &nk, None, 12_000)
+                })
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+            };
+            if let Some(p) = live_port {
+                sel.winner = crate::config::create_aether_masque_profile(p);
+            } else {
+                match select_best_server(force_rescan, bind_if.as_deref(), &self.cancel_flag).await {
+                    Ok(s) => sel = s,
+                    Err(e) => {
+                        if !self.cancel_flag.load(Ordering::SeqCst)
+                            && self.op_epoch.load(Ordering::SeqCst) == my_epoch
+                        {
+                            *self.last_error.lock().unwrap() = Some(e.clone());
+                        }
+                        return Err(e);
+                    }
+                }
+            }
+        } else if sel.winner.is_byedpi_sos() {
+            let live_port = if let Some(p) = crate::byedpi_sos::active_byedpi_port() {
+                Some(p)
+            } else {
+                tokio::task::spawn_blocking(|| crate::byedpi_sos::start_byedpi_sos(None))
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+            };
+            if let Some(p) = live_port {
+                sel.winner = crate::config::create_byedpi_sos_profile(p);
+            } else {
+                match select_best_server(force_rescan, bind_if.as_deref(), &self.cancel_flag).await {
+                    Ok(s) => sel = s,
+                    Err(e) => {
+                        if !self.cancel_flag.load(Ordering::SeqCst)
+                            && self.op_epoch.load(Ordering::SeqCst) == my_epoch
+                        {
+                            *self.last_error.lock().unwrap() = Some(e.clone());
+                        }
+                        return Err(e);
+                    }
+                }
+            }
+        }
 
         if self.cancel_flag.load(Ordering::SeqCst) || self.op_epoch.load(Ordering::SeqCst) != my_epoch {
             return Err("Cancelled".to_string());
@@ -875,6 +1139,18 @@ impl HotaruEngine {
             let rem = min_stage4.saturating_sub(stage4_start.elapsed());
             tokio::time::sleep(rem.min(std::time::Duration::from_millis(80))).await;
         }
+        // Re-check after the stage-4 transition sleep so a Disconnect tap during this
+        // window cannot publish a connected state with an already-stopped core.
+        if self.cancel_flag.load(Ordering::SeqCst)
+            || self.op_epoch.load(Ordering::SeqCst) != my_epoch
+            || self.disconnecting.load(Ordering::SeqCst)
+        {
+            if mode == TunnelMode::SystemProxy {
+                let _ = disable_system_proxy();
+            }
+            core_lib.stop_core();
+            return Err("Cancelled".to_string());
+        }
 
         let active_winner = sel.winner;
         let active_delay_ms = sel.delay_ms;
@@ -893,6 +1169,10 @@ impl HotaruEngine {
         let reset_notify = Arc::new(Notify::new());
         *self.stop_notify.lock().unwrap() = Some(notify.clone());
         *self.watchdog_reset.lock().unwrap() = Some(reset_notify.clone());
+        let watchdog_session_id = self.watchdog_session.fetch_add(1, Ordering::SeqCst) + 1;
+        let watchdog_session_counter = self.watchdog_session.clone();
+        let watchdog_reset_epoch = self.watchdog_reset_epoch.clone();
+        self.remote_status_misses.store(0, Ordering::SeqCst);
         let active_guid_prewarm = active_winner.guid.clone();
         let active_arc = Arc::new(Mutex::new(active_winner));
         *self.watchdog_profile.lock().unwrap() = Some(active_arc.clone());
@@ -909,6 +1189,9 @@ impl HotaruEngine {
             bind_interface: bind_if,
             net_key: active_network.network_key,
             running_flag: self.is_running.clone(),
+            session_id: watchdog_session_id,
+            session_counter: watchdog_session_counter,
+            reset_epoch: watchdog_reset_epoch,
             stop_notify: notify,
             reset_notify,
             switch_mutex: self.switch_mutex.clone(),
@@ -941,16 +1224,25 @@ impl HotaruEngine {
     }
 
     pub async fn disconnect(&self) -> Result<IpcStatusSnapshot, String> {
-        self.op_epoch.fetch_add(1, Ordering::SeqCst);
+        if self.disconnecting.swap(true, Ordering::SeqCst) {
+            return Ok(self.snapshot().await);
+        }
+        let _disconnect_guard = DisconnectResetGuard(self.disconnecting.clone());
+        let my_epoch = self.op_epoch.fetch_add(1, Ordering::SeqCst) + 1;
         self.cancel_flag.store(true, Ordering::SeqCst);
         self.is_optimizing.store(false, Ordering::SeqCst);
         set_connect_stage("idle");
         *self.last_error.lock().unwrap() = None;
 
+        // Retire the current watchdog/telemetry session immediately. Even if a notify is
+        // missed while a task is blocked in a probe, it observes this changed counter and exits.
+        self.watchdog_session.fetch_add(1, Ordering::SeqCst);
+
         let was_running = self.is_running.swap(false, Ordering::SeqCst);
         let was_remote = self.using_remote_tun.swap(false, Ordering::SeqCst);
         let remote_inflight = self.remote_tun_inflight.load(Ordering::SeqCst);
         if was_remote || remote_inflight {
+            self.remote_status_misses.store(0, Ordering::SeqCst);
             set_self_connected(false);
             let _ = remote_disconnect_tun().await;
             return Ok(self.snapshot().await);
@@ -974,6 +1266,11 @@ impl HotaruEngine {
             if running || was_running || (u + d) > 0 {
                 let socks_port = self.active_socks_port();
                 send_leave(u + d, if running { Some(socks_port) } else { None }).await;
+                // A newer Connect may have started while send_leave was awaiting; it now
+                // owns the core/profile, so this stale disconnect must not stop it.
+                if self.op_epoch.load(Ordering::SeqCst) != my_epoch {
+                    return Ok(self.snapshot().await);
+                }
             } else {
                 set_self_connected(false);
             }
@@ -982,7 +1279,11 @@ impl HotaruEngine {
             set_self_connected(false);
         }
 
-        *self.active_profile.lock().unwrap() = None;
+        if self.op_epoch.load(Ordering::SeqCst) == my_epoch {
+            *self.active_profile.lock().unwrap() = None;
+        }
+        crate::aether_manager::stop_aether();
+        crate::byedpi_sos::stop_byedpi_sos();
         Ok(self.snapshot().await)
     }
 
@@ -992,10 +1293,38 @@ impl HotaruEngine {
     }
 }
 
-struct OptimizingResetGuard(Arc<AtomicBool>);
-impl Drop for OptimizingResetGuard {
+struct DisconnectResetGuard(Arc<AtomicBool>);
+impl Drop for DisconnectResetGuard {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+struct OptimizingResetGuard {
+    flag: Arc<AtomicBool>,
+    epoch: Option<(Arc<AtomicU64>, u64)>,
+}
+impl OptimizingResetGuard {
+    fn plain(flag: Arc<AtomicBool>) -> Self {
+        Self { flag, epoch: None }
+    }
+    fn with_epoch(flag: Arc<AtomicBool>, epoch_counter: Arc<AtomicU64>, my_epoch: u64) -> Self {
+        Self {
+            flag,
+            epoch: Some((epoch_counter, my_epoch)),
+        }
+    }
+}
+impl Drop for OptimizingResetGuard {
+    fn drop(&mut self) {
+        // An older connect/failover may finish after a newer operation has started. Only
+        // clear the flag when this guard still owns the current operation epoch.
+        if let Some((counter, my_epoch)) = &self.epoch {
+            if counter.load(Ordering::SeqCst) != *my_epoch {
+                return;
+            }
+        }
+        self.flag.store(false, Ordering::SeqCst);
     }
 }
 

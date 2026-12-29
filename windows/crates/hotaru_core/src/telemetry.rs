@@ -212,7 +212,7 @@ pub async fn send_beat(session_total_bytes: u64, socks_port: Option<u16>) -> Opt
         "cid": cid,
         "seq": seq,
         "delta": send_bytes,
-        "platform": "windows",
+        "platform": if cfg!(windows) { "windows" } else { "linux" },
         "ver": env!("CARGO_PKG_VERSION"),
     });
 
@@ -265,7 +265,7 @@ pub async fn send_leave(final_session_bytes: u64, socks_port: Option<u16>) {
         "cid": cid,
         "seq": seq,
         "delta": send_bytes,
-        "platform": "windows",
+        "platform": if cfg!(windows) { "windows" } else { "linux" },
         "ver": env!("CARGO_PKG_VERSION"),
     });
 

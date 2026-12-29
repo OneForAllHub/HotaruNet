@@ -23,6 +23,15 @@
       enSub: "Stage 1: Always updating latest nodes from cloud mirrors",
       faSub: "مرحله ۱: اول دریافت و آپدیت سریع نودهای تازه از کلود",
     },
+    priority_warp_masque: {
+      step: 2,
+      gif: "assets/stage2_ping.gif",
+      badge: "PRIORITY #1 • MASQUE",
+      enTitle: "Testing Priority #1 WARP / MASQUE ⚡",
+      faTitle: "تست اولویت ۱: WARP / MASQUE ⚡",
+      enSub: "Connecting directly via Cloudflare MASQUE (auto-fallback if ISP blocks UDP)",
+      faSub: "اتصال مستقیم با Cloudflare MASQUE (در صورت مسدودی، انتخاب خودکار سایر پروتکل‌ها)",
+    },
     tcp_sweep: {
       step: 2,
       gif: "assets/stage2_ping.gif",
@@ -150,18 +159,25 @@
       starBtn: "Star ⭐",
       aboutTitle: "About HotaruNet",
       aboutBody:
-        "HotaruNet is a free, open-source autonomous anti-censorship client. Its Smart Auto-Pilot updates fresh nodes first, probes multiple censorship-resistant protocols (REALITY, XHTTP, WS+TLS, Trojan & Hysteria2), and seamlessly fails over if a node degrades.",
+        "HotaruNet is a free, open-source autonomous anti-censorship client. Its Smart Auto-Pilot updates fresh nodes first, probes multiple censorship-resistant protocols (REALITY, XHTTP, WS+TLS, Trojan, Hysteria v1/v2, TUIC v5, AnyTLS, ShadowTLS v3 & Serverless Cloudflare WARP/MASQUE), and seamlessly fails over if a node degrades.",
       aboutSupport:
         "⭐ Your support keeps this project alive! Please give HotaruNet a Star on GitHub, message the creator on Telegram if you have feedback, and join our Telegram channel for updates.",
       starAction: "⭐ Give a Star on GitHub",
       creatorAction: "💬 Contact Creator (@OneForAllHubBot)",
       tgAction: "📢 Telegram @OneForAllHub",
       close: "Close",
-      firstBadge: "✨ FIRST CONNECTION",
-      firstTitle: "Welcome to HotaruNet!",
+      firstBadge: "💛 FREE WAY TO SUPPORT US",
+      firstTitle: "Glad HotaruNet is working for you!",
       firstBody:
-        "You're securely connected! HotaruNet continuously monitors route throughput and automatically switches to the next fastest verified node if your connection slows down or drops.\n\n⭐ To support keeping this project alive and free, please star our GitHub repository, contact the creator for support, or join our Telegram channel:",
-      firstClose: "Got It",
+        "HotaruNet is 100% free, open-source, and ad-free — built with care so you can enjoy fast, effortless, unrestricted internet.\n\nYou never need to pay a cent to support this project. Giving us a ⭐ Star on GitHub is completely free and means the world to the creator — it keeps updates and fast servers alive 💛",
+      firstGuideTitle: "📌 How to Star on GitHub (10 seconds)",
+      firstStep1: "Click the gold button below to open our GitHub page.",
+      firstStep2: "Sign in to GitHub (or create a free account in 30 seconds).",
+      firstStep3: "Click the ⭐ Star button at the top-right until it turns gold!",
+      firstStarCta: "⭐ Open GitHub & Give a Star",
+      firstTgShort: "📢 Telegram",
+      firstCreatorShort: "💬 Creator",
+      firstClose: "Maybe later, thanks 💛",
       updateBadge: "🚀 NEW RELEASE",
       updateTitle: "A New Version of HotaruNet Is Available!",
       updateSummaryFallback:
@@ -173,6 +189,31 @@
       connectedMethodPrefix: "Method:",
       gamingBtn: "Gaming Mode",
       gamingBetaChip: "BETA",
+      protoMatrixTitle: "PROTOCOLS",
+      protoHubTitle: "Protocol Health & Anti-Fake Hub",
+      protoHubSub: "Zero-skip Web + YouTube access test across all protocols",
+      protoHubLegend: "Tap any protocol to lock/unlock • Web✓ = real payload • YT✓ = YouTube verified • FAKE = hollow 204",
+      protoDeepScanBtn: "🔍 Deep Scan",
+      protoDeepScanningBtn: "⏳ Scanning...",
+      protoCatStealth: "Stealth & TLS Camouflage",
+      protoCatQuic: "High-Speed QUIC & UDP",
+      protoCatClassic: "Classic Encrypted",
+      protoCatEmergency: "Emergency / DPI Bypass (Isolated)",
+      protoSosSub: "Opt-in local DPI bypass • Isolated from primary 1+ MB/s pool",
+      protoSosOn: "ON",
+      protoSosOff: "OPT-IN",
+      protoAutoBtn: "AUTO",
+      protoEmergencyOff: "SOS",
+      protoEmergencyOn: "SOS ON",
+      protoLockHint: "LOCKED",
+      protoStatusWorking: "OK",
+      protoStatusTesting: "SCAN",
+      protoStatusDegraded: "SLOW",
+      protoStatusFake: "FAKE",
+      protoStatusBlocked: "BLOCKED",
+      protoStatusIdle: "READY",
+      protoStatusUnavailable: "N/A",
+      protoNodesSuffix: "nodes",
       gamingIdleHint: "🎮 Gaming Mode (Beta) ON • 10s ping stability check per node (takes longer)",
       gamingModalTitle: "🎮 Gaming Mode",
       gamingModalBadge: "🧪 EXPERIMENTAL BETA",
@@ -260,18 +301,25 @@
       starBtn: "ستاره ⭐",
       aboutTitle: "درباره HotaruNet",
       aboutBody:
-        "HotaruNet یک پروژهٔ رایگان و هوشمند برای دسترسی آزاد به اینترنت است. موتور خودکار برنامه ابتدا لیست نودها را آپدیت کرده و سریع‌ترین مسیر بین پروتکل‌های ضد‌فیلتر (REALITY، XHTTP، WS+TLS، Trojan و Hysteria2) را انتخاب می‌کند و هنگام افت سرعت یا قطعی به‌صورت خودکار جابه‌جا می‌شود.",
+        "HotaruNet یک پروژهٔ رایگان و هوشمند برای دسترسی آزاد به اینترنت است. موتور خودکار برنامه ابتدا لیست نودها را آپدیت کرده و سریع‌ترین مسیر بین پروتکل‌های ضد‌فیلتر (REALITY، XHTTP، WS+TLS، Trojan، Hysteria v1/v2، TUIC v5، AnyTLS، ShadowTLS v3 و Cloudflare WARP/MASQUE) را انتخاب می‌کند و هنگام افت سرعت یا قطعی به‌صورت خودکار جابه‌جا می‌شود.",
       aboutSupport:
         "⭐ حمایت شما باعث ادامهٔ پروژه می‌شود! برای تداوم و رایگان ماندن HotaruNet در گیت‌هاب به ما ستاره (Star) بدهید و برای ارتباط مستقیم با سازنده یا دریافت نسخه‌های جدید به تلگرام بپیوندید.",
       starAction: "⭐ حمایت و ستاره در گیت‌هاب",
       creatorAction: "💬 ارتباط با سازنده (@OneForAllHubBot)",
       tgAction: "📢 کانال تلگرام @OneForAllHub",
       close: "بستن",
-      firstBadge: "✨ اولین اتصال موفق",
-      firstTitle: "به HotaruNet خوش آمدید!",
+      firstBadge: "💛 حمایت رایگان از پروژه",
+      firstTitle: "خوشحالیم که HotaruNet همراه شماست!",
       firstBody:
-        "اتصال شما با موفقیت برقرار شد. برنامه همیشه سرعت و پایداری مسیر را زیر نظر دارد و در صورت قطعی یا افت سرعت، خودکار شما را به سرور پرسرعت بعدی منتقل می‌کند.\n\n⭐ برای حمایت و ادامهٔ رایگان این پروژه، لطفاً در GitHub ستاره بدهید و از طریق تلگرام با سازنده و کانال ما همراه باشید:",
-      firstClose: "عالیه، متوجه شدم",
+        "HotaruNet کاملاً رایگان، متن‌باز و بدون تبلیغات است و فقط با هدف راحتی شما و دسترسی آزاد و بی‌دردسر به اینترنت ساخته شده.\n\nبرای حمایت از سازنده و ادامهٔ آپدیت‌ها و سرورهای پرسرعت، اصلاً نیازی به پرداخت هیچ هزینه‌ای نیست — تنها یک ستاره (⭐ Star) در گیت‌هاب بزرگ‌ترین انرژی و دلگرمی برای ادامهٔ این مسیر است 💛",
+      firstGuideTitle: "📌 آموزش تصویری ستاره دادن در گیت‌هاب (۱۰ ثانیه)",
+      firstStep1: "دکمه طلایی پایین را بزنید تا صفحه گیت‌هاب باز شود.",
+      firstStep2: "وارد حساب گیت‌هاب شوید (یا در ۳۰ ثانیه رایگان بسازید).",
+      firstStep3: "در بالای صفحه روی دکمه ⭐ Star کلیک کنید تا طلایی شود!",
+      firstStarCta: "⭐ رفتن به گیت‌هاب و دادن ستاره",
+      firstTgShort: "📢 کانال تلگرام",
+      firstCreatorShort: "💬 ارتباط با سازنده",
+      firstClose: "شاید بعداً، ممنون 💛",
       updateBadge: "🚀 نسخه جدید",
       updateTitle: "آپدیت جدید HotaruNet منتشر شد!",
       updateSummaryFallback:
@@ -283,6 +331,31 @@
       connectedMethodPrefix: "متود متصل:",
       gamingBtn: "حالت گیمینگ",
       gamingBetaChip: "بتا",
+      protoMatrixTitle: "پروتکل‌ها",
+      protoHubTitle: "مرکز سلامت و تست واقعی پروتکل‌ها",
+      protoHubSub: "اسکن بدون اسکیپ + تست واقعی یوتیوب و وب (ضد فیک)",
+      protoHubLegend: "برای قفل روی هر پروتکل لمس کنید • Web✓ = دانلود واقعی • YT✓ = یوتیوب تاییدشده • FAKE = اتصال فیک",
+      protoDeepScanBtn: "🔍 اسکن کامل",
+      protoDeepScanningBtn: "⏳ در حال اسکن...",
+      protoCatStealth: "ضد‌فیلتر و استتار TLS",
+      protoCatQuic: "پرسرعت QUIC و UDP",
+      protoCatClassic: "رمزنگاری کلاسیک",
+      protoCatEmergency: "حالت اضطراری / دور زدن DPI (ایزوله)",
+      protoSosSub: "دور زدن محلی DPI (اختیاری) • جدا از لیست سرورهای اصلی",
+      protoSosOn: "فعال",
+      protoSosOff: "خاموش",
+      protoAutoBtn: "خودکار",
+      protoEmergencyOff: "اضطراری",
+      protoEmergencyOn: "اضطراری فعال",
+      protoLockHint: "قفل",
+      protoStatusWorking: "سالم",
+      protoStatusTesting: "اسکن",
+      protoStatusDegraded: "کند",
+      protoStatusFake: "فیک",
+      protoStatusBlocked: "مسدود",
+      protoStatusIdle: "آماده",
+      protoStatusUnavailable: "ناموجود",
+      protoNodesSuffix: "نود",
       gamingIdleHint: "🎮 حالت گیمینگ (بتا) فعال • تست پینگ ۱۰ ثانیه‌ای هر سرور (اتصال کمی طول می‌کشد)",
       gamingModalTitle: "🎮 حالت گیمینگ",
       gamingModalBadge: "🧪 آزمایشی (بتا)",
@@ -385,6 +458,7 @@
   let loadingDirectApps = false;
   let switchRouteBusy = false;
   let connectedAtMs = null;
+  let prevRunningForStarCount = false;
   let modalPromptLang = "en";
   let toggleBusy = false;
   let lastToggleClickMs = 0;
@@ -454,40 +528,33 @@
 
     const isRunning = status.is_running;
     const isOpt = !isRunning && (status.is_optimizing || toggleBusy);
-    const scanPct = Math.max(0, Math.min(100, Number(status.scan_percent || 0)));
-    const isScanLocked = !isRunning && !isOpt && (!status.scan_done || scanPct < 100);
     const mode = status.mode || settings.tunnel_mode || "system_proxy";
     const isNoProxy = mode === "no_proxy";
 
     const statusPill = el("statusPill");
     statusPill.classList.toggle("connected", isRunning);
-    statusPill.classList.toggle("optimizing", isOpt || isScanLocked);
+    statusPill.classList.toggle("optimizing", isOpt);
     const pingSuffix = isRunning && status.ping_ms > 0 ? ` • ${status.ping_ms}ms` : "";
     el("statusText").textContent = isRunning
       ? `${isNoProxy ? t.connectedNoProxy : t.connected}${pingSuffix}`
       : isOpt
       ? t.optimizing
-      : isScanLocked
-      ? `${t.scanReadyPrefix} (${isFa ? toPersianDigits(scanPct) + "٪" : scanPct + "%"})`
       : t.ready;
 
     const orbBtn = el("btnConnect");
     orbBtn.classList.toggle("connected", isRunning);
     orbBtn.classList.toggle("optimizing", isOpt);
-    orbBtn.classList.toggle("scan-locked", isScanLocked);
-    orbBtn.disabled = isScanLocked;
+    orbBtn.classList.remove("scan-locked");
+    orbBtn.disabled = false;
     el("orbLabel").textContent = isRunning ? t.orbConnected : isOpt ? t.orbOptimizing : t.orbConnect;
 
     const scanWrap = el("orbScanWrap");
     if (scanWrap) {
-      scanWrap.classList.toggle("hidden", !isScanLocked);
-      el("orbScanPct").textContent = isFa ? `${toPersianDigits(scanPct)}٪` : `${scanPct}%`;
-      el("orbScanLock").textContent = t.orbScanLocked;
+      scanWrap.classList.add("hidden");
     }
     const scanTrack = el("scanProgressTrack");
     if (scanTrack) {
-      scanTrack.classList.toggle("hidden", !isScanLocked);
-      el("scanProgressFill").style.width = `${scanPct}%`;
+      scanTrack.classList.add("hidden");
     }
 
     // Animated stage robot GIF inside orb & 4-stage card below orb
@@ -530,7 +597,7 @@
     // count is still refreshed by beats every 60s).
     const countIsFresh =
       countUpdatedAt > 0
-        ? Date.now() >= countUpdatedAt && Date.now() - countUpdatedAt <= 150_000
+        ? Date.now() >= countUpdatedAt && Date.now() - countUpdatedAt <= 180_000
         : true;
     const badge = el("fireflyBadge");
     badge.classList.toggle("connected", isRunning);
@@ -579,11 +646,9 @@
       const elapsedSec = Math.max(0, Math.floor((Date.now() - connectedAtMs) / 1000));
       el("durationText").textContent = formatDuration(elapsedSec);
       const methodStr = (status.active_method || "").trim();
-      const countryStr = (status.active_country || "").trim();
       const methodPill = el("activeMethodPill");
-      if (methodStr.length > 0 || countryStr.length > 0) {
-        el("activeMethodVal").textContent =
-          [methodStr, countryStr].filter(Boolean).join(" • ");
+      if (methodStr.length > 0) {
+        el("activeMethodVal").textContent = methodStr;
         methodPill.classList.remove("hidden");
       } else {
         methodPill.classList.add("hidden");
@@ -595,20 +660,28 @@
       swBtn.classList.toggle("spinning", switchRouteBusy);
       el("switchRouteText").textContent = switchRouteBusy ? t.switchingRoute : t.switchRoute;
 
-      if (!settings.first_connect_guide_shown) {
-        settings.first_connect_guide_shown = true;
-        invoke("mark_first_connect_shown");
-        el("firstConnectModal").classList.remove("hidden");
+      if (!prevRunningForStarCount) {
+        prevRunningForStarCount = true;
+        if (!settings.first_connect_guide_shown) {
+          invoke("record_successful_connect")
+            .then((count) => {
+              if (Number(count) >= 3 && !settings.first_connect_guide_shown) {
+                settings.first_connect_guide_shown = true;
+                invoke("mark_first_connect_shown").catch(() => {});
+                el("firstConnectModal").classList.remove("hidden");
+              }
+            })
+            .catch(() => {});
+        }
       }
     } else {
+      prevRunningForStarCount = false;
       connectedAtMs = null;
       if (isOpt) {
         el("heroSubIdle").classList.add("hidden");
       } else {
         el("heroSubIdle").classList.remove("hidden");
-        el("idleHint").textContent = isScanLocked
-          ? `${t.scanReadyPrefix} (${isFa ? toPersianDigits(scanPct) + "٪" : scanPct + "%"}) • ${t.scanUnlockSuffix}`
-          : settings.gaming_mode
+        el("idleHint").textContent = settings.gaming_mode
           ? t.gamingIdleHint
           : isNoProxy
           ? t.idleHintNoProxy
@@ -652,15 +725,17 @@
     const proxyBtn = el("modeProxy");
     const noProxyBtn = el("modeNoProxy");
     const tunBtn = el("modeTun");
+    const isLinux = settings.platform === "linux";
     proxyBtn.textContent = t.modeProxy;
     noProxyBtn.textContent = t.modeNoProxy;
     tunBtn.textContent = t.modeTun;
     proxyBtn.classList.toggle("active", mode === "system_proxy");
     noProxyBtn.classList.toggle("active", mode === "no_proxy");
-    tunBtn.classList.toggle("active", mode === "tun");
+    tunBtn.classList.toggle("active", mode === "tun" && !isLinux);
+    tunBtn.classList.toggle("hidden", isLinux);
     proxyBtn.disabled = isRunning || isOpt;
     noProxyBtn.disabled = isRunning || isOpt;
-    tunBtn.disabled = isRunning || isOpt;
+    tunBtn.disabled = isLinux || isRunning || isOpt;
 
     // Gaming Mode (Beta) + Per-App Direct Bypass pills
     const gamingPill = el("btnGamingMode");
@@ -699,6 +774,7 @@
     el("directSaveBtn").textContent = t.saveApps;
 
     el("aboutSecurityBtn").textContent = t.aboutSecurityBtn;
+    el("aboutSecurityBtn").classList.toggle("hidden", settings.platform !== "windows");
     el("secNoticeBadge").textContent = t.secNoticeBadge;
     el("secNoticeTitle").textContent = t.secNoticeTitle;
     el("secNoticeBody").textContent = t.secNoticeBody;
@@ -711,6 +787,7 @@
     smartCard.classList.toggle("optimizing", isOpt);
     el("cardAutoPilot").textContent = t.autoPilot;
     el("shieldPill").textContent = t.shield;
+    renderProtocolMatrix(t);
     const activeMethodStr = (status.active_method || "").trim();
     el("cardHeadline").textContent = isRunning
       ? activeMethodStr.length > 0
@@ -740,7 +817,7 @@
 
     // Update About & FirstConnect modal texts
     el("aboutTitle").textContent = t.aboutTitle;
-    el("aboutVer").textContent = `v${settings.version} • Windows • OneForAllHub`;
+    el("aboutVer").textContent = `v${settings.version} • ${settings.platform === 'linux' ? 'Linux' : 'Windows'} • OneForAllHub`;
     el("aboutBody").textContent = t.aboutBody;
     el("aboutSupportBox").textContent = t.aboutSupport;
     el("aboutStarBtn").textContent = t.starAction;
@@ -761,9 +838,16 @@
     el("firstConnBadge").textContent = t.firstBadge;
     el("firstConnTitle").textContent = t.firstTitle;
     el("firstConnBody").textContent = t.firstBody;
-    el("firstConnStarBtn").textContent = t.starAction;
-    el("firstConnCreatorBtn").textContent = t.creatorAction;
-    el("firstConnTgBtn").textContent = t.tgAction;
+    if (el("firstConnGuideTitle")) el("firstConnGuideTitle").textContent = t.firstGuideTitle;
+    if (el("firstConnStep1Num")) el("firstConnStep1Num").textContent = isFa ? "۱" : "1";
+    if (el("firstConnStep2Num")) el("firstConnStep2Num").textContent = isFa ? "۲" : "2";
+    if (el("firstConnStep3Num")) el("firstConnStep3Num").textContent = isFa ? "۳" : "3";
+    if (el("firstConnStep1Text")) el("firstConnStep1Text").textContent = t.firstStep1;
+    if (el("firstConnStep2Text")) el("firstConnStep2Text").textContent = t.firstStep2;
+    if (el("firstConnStep3Text")) el("firstConnStep3Text").textContent = t.firstStep3;
+    el("firstConnStarBtn").textContent = t.firstStarCta;
+    el("firstConnCreatorBtn").textContent = t.firstCreatorShort;
+    el("firstConnTgBtn").textContent = t.firstTgShort;
     el("firstConnCloseBtn").textContent = t.firstClose;
 
     // HotaruUpdateDialog rendering (mirrors Android parity)
@@ -795,6 +879,11 @@
 
   function scheduleNextPoll() {
     if (pollTimer) clearTimeout(pollTimer);
+    if (document.visibilityState === "hidden") {
+      // Dramatically reduce idle IPC polling while hidden in tray or minimized.
+      pollTimer = setTimeout(refreshStatus, 5000);
+      return;
+    }
     const scanPending = !status.is_running && (!status.scan_done || Number(status.scan_percent || 0) < 100);
     const fastMode = !status.is_running && (status.is_optimizing || toggleBusy || scanPending);
     pollTimer = setTimeout(refreshStatus, fastMode ? 260 : 800);
@@ -842,6 +931,10 @@
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
         invoke("refresh_feed").catch(() => {});
+        refreshStatus();
+        startBackdropLoop();
+      } else {
+        stopBackdropLoop();
       }
     });
     setTimeout(triggerUpdateCheck, 3500);
@@ -849,8 +942,6 @@
   }
 
   el("btnConnect").addEventListener("click", async () => {
-    const isScanLocked = !status.is_running && !status.is_optimizing && (!status.scan_done || Number(status.scan_percent || 0) < 100);
-    if (isScanLocked) return;
     const now = Date.now();
     if (now - lastToggleClickMs < 350) return;
     lastToggleClickMs = now;
@@ -928,8 +1019,10 @@
 
   async function switchLanguage() {
     const next = settings.language === "fa" ? "en" : "fa";
-    settings = await invoke("set_language", { lang: next });
-    render();
+    try {
+      settings = await invoke("set_language", { lang: next });
+      render();
+    } catch (_) {}
   }
 
   el("btnLang").addEventListener("click", switchLanguage);
@@ -949,7 +1042,9 @@
     el("confirmLangBtn").textContent = "ادامه / CONTINUE";
   });
   el("confirmLangBtn").addEventListener("click", async () => {
-    settings = await invoke("set_language", { lang: modalPromptLang });
+    try {
+      settings = await invoke("set_language", { lang: modalPromptLang });
+    } catch (_) {}
     el("langModal").classList.add("hidden");
     render();
     if (!settings.security_notice_shown && settings.platform === "windows") {
@@ -958,6 +1053,7 @@
   });
 
   async function selectMode(targetMode) {
+    if (targetMode === "tun" && settings.platform === "linux") return;
     try {
       settings = await invoke("set_tunnel_mode", { mode: targetMode });
       status.mode = targetMode;
@@ -1033,7 +1129,7 @@
     el("btnClearDirectApps").classList.toggle("hidden", selCount === 0);
 
     const listEl = el("directAppsList");
-    listEl.innerHTML = "";
+    listEl.replaceChildren();
 
     if (loadingDirectApps) {
       const msg = document.createElement("div");
@@ -1200,6 +1296,313 @@
     } catch (_) {}
   });
 
+  function formatProtoSpeed(bps) {
+    const n = Number(bps || 0);
+    if (n <= 0) return "";
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB/s`;
+    return `${Math.round(n / 1024)} KB/s`;
+  }
+
+  let deepScanBusy = false;
+
+  function defaultProtocolEntries() {
+    return [
+      { family: "vless_reality", label: "VLESS REALITY", status: "idle", available_nodes: 0, tested_nodes: 0, working_nodes: 0, best_speed_bps: 0, best_delay_ms: 0, web_ok: false, youtube_ok: false, fake_detected: false },
+      { family: "vless_xhttp", label: "VLESS XHTTP", status: "idle", available_nodes: 0, tested_nodes: 0, working_nodes: 0, best_speed_bps: 0, best_delay_ms: 0, web_ok: false, youtube_ok: false, fake_detected: false },
+      { family: "ws_grpc_tls", label: "WS/gRPC+TLS", status: "idle", available_nodes: 0, tested_nodes: 0, working_nodes: 0, best_speed_bps: 0, best_delay_ms: 0, web_ok: false, youtube_ok: false, fake_detected: false },
+      { family: "anytls", label: "AnyTLS", status: "idle", available_nodes: 0, tested_nodes: 0, working_nodes: 0, best_speed_bps: 0, best_delay_ms: 0, web_ok: false, youtube_ok: false, fake_detected: false },
+      { family: "shadowtls", label: "ShadowTLS v3", status: "idle", available_nodes: 0, tested_nodes: 0, working_nodes: 0, best_speed_bps: 0, best_delay_ms: 0, web_ok: false, youtube_ok: false, fake_detected: false },
+      { family: "hysteria2", label: "Hysteria v1/v2", status: "idle", available_nodes: 0, tested_nodes: 0, working_nodes: 0, best_speed_bps: 0, best_delay_ms: 0, web_ok: false, youtube_ok: false, fake_detected: false },
+      { family: "tuic", label: "TUIC v5", status: "idle", available_nodes: 0, tested_nodes: 0, working_nodes: 0, best_speed_bps: 0, best_delay_ms: 0, web_ok: false, youtube_ok: false, fake_detected: false },
+      { family: "warp_masque", label: "WARP / MASQUE", status: "idle", available_nodes: 0, tested_nodes: 0, working_nodes: 0, best_speed_bps: 0, best_delay_ms: 0, web_ok: false, youtube_ok: false, fake_detected: false },
+      { family: "trojan", label: "Trojan", status: "idle", available_nodes: 0, tested_nodes: 0, working_nodes: 0, best_speed_bps: 0, best_delay_ms: 0, web_ok: false, youtube_ok: false, fake_detected: false },
+      { family: "shadowsocks", label: "Shadowsocks", status: "idle", available_nodes: 0, tested_nodes: 0, working_nodes: 0, best_speed_bps: 0, best_delay_ms: 0, web_ok: false, youtube_ok: false, fake_detected: false },
+    ];
+  }
+
+  function renderProtocolMatrix(t) {
+    const isFa = settings.language === "fa";
+    const lock = (settings.protocol_lock || "auto").toLowerCase();
+    const emOn = Boolean(settings.emergency_mode);
+    const entries =
+      Array.isArray(status.protocol_health) && status.protocol_health.length > 0
+        ? status.protocol_health
+        : defaultProtocolEntries();
+
+    const byFam = new Map(entries.map((e) => [e.family, e]));
+    const totalCount = entries.length;
+    const workingCount = entries.filter((e) => e.status === "working").length;
+    const ytCount = entries.filter((e) => e.youtube_ok).length;
+    const testingCount = entries.filter((e) => e.status === "testing").length;
+
+    // 1) Compact Summary Bar on Home Screen
+    const titleEl = el("protoSummaryTitle");
+    const subEl = el("protoSummarySub");
+    const dotEl = el("protoSummaryDot");
+    const autoBtn = el("protoAutoBtn");
+
+    if (titleEl) {
+      const lockedEntry = lock !== "auto" ? byFam.get(lock) : null;
+      const baseTitle = lockedEntry
+        ? `${t.protoMatrixTitle} • 🔒 ${lockedEntry.label}`
+        : t.protoMatrixTitle;
+      titleEl.textContent = emOn
+        ? `${baseTitle} • ⚠ ${t.protoEmergencyOff}`
+        : baseTitle;
+    }
+    if (subEl) {
+      if (deepScanBusy || testingCount > 0) {
+        subEl.textContent = isFa
+          ? `در حال اسکن ${toPersianDigits(totalCount)} پروتکل بدون اسکیپ...`
+          : `Scanning ${totalCount} protocols (zero-skip)...`;
+      } else if (workingCount > 0) {
+        subEl.textContent = isFa
+          ? `${toPersianDigits(workingCount)}/${toPersianDigits(totalCount)} سالم • YT✓ (${toPersianDigits(ytCount)})`
+          : `${workingCount}/${totalCount} Verified • YT✓ (${ytCount})`;
+      } else {
+        subEl.textContent = isFa
+          ? `مشاهده و تست واقعی ${toPersianDigits(totalCount)} پروتکل`
+          : `Inspect & test ${totalCount} protocols (Web + YT)`;
+      }
+    }
+    if (dotEl) {
+      dotEl.className = `proto-dot ${
+        deepScanBusy || testingCount > 0
+          ? "testing"
+          : workingCount > 0
+          ? "working"
+          : entries.some((e) => e.status === "degraded")
+          ? "degraded"
+          : "idle"
+      }`;
+    }
+    if (autoBtn) {
+      autoBtn.textContent = lock === "auto" ? `✓ ${t.protoAutoBtn}` : t.protoAutoBtn;
+      autoBtn.classList.toggle("active", lock === "auto");
+    }
+
+    // 2) Full Protocol Health & Anti-Fake Hub Modal
+    const hubTitle = el("protoHubTitle");
+    const hubSub = el("protoHubSub");
+    const hubLegend = el("protoHubLegend");
+    const hubAutoBtn = el("protoHubAutoBtn");
+    const deepBtn = el("btnDeepScanProtocols");
+    const listEl = el("protoHubList");
+
+    if (hubTitle) hubTitle.textContent = t.protoHubTitle;
+    if (hubSub) hubSub.textContent = t.protoHubSub;
+    if (hubLegend) hubLegend.textContent = t.protoHubLegend;
+    if (hubAutoBtn) {
+      hubAutoBtn.textContent = lock === "auto" ? `✓ ${t.protoAutoBtn}` : t.protoAutoBtn;
+      hubAutoBtn.classList.toggle("active", lock === "auto");
+    }
+    if (deepBtn) {
+      deepBtn.disabled = deepScanBusy;
+      deepBtn.textContent = deepScanBusy ? t.protoDeepScanningBtn : t.protoDeepScanBtn;
+    }
+
+    if (!listEl) return;
+    const modal = el("protocolHubModal");
+    if (modal && modal.classList.contains("hidden")) return;
+
+    const categories = [
+      { title: t.protoCatStealth, families: ["vless_reality", "vless_xhttp", "ws_grpc_tls", "anytls", "shadowtls"] },
+      { title: t.protoCatQuic, families: ["hysteria2", "tuic", "warp_masque"] },
+      { title: t.protoCatClassic, families: ["trojan", "shadowsocks"] },
+    ];
+
+    listEl.replaceChildren();
+    for (const cat of categories) {
+      const sec = document.createElement("div");
+      sec.className = "proto-cat-section";
+
+      const lbl = document.createElement("div");
+      lbl.className = "proto-cat-label";
+      lbl.textContent = cat.title;
+      sec.appendChild(lbl);
+
+      for (const fam of cat.families) {
+        const item = byFam.get(fam);
+        if (!item) continue;
+        const isLocked = lock === item.family;
+        const st = item.status || "idle";
+
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = `proto-row${isLocked ? " locked" : ""}`;
+        row.addEventListener("click", async () => {
+          const cur = (settings.protocol_lock || "auto").toLowerCase();
+          const next = cur === item.family ? "auto" : item.family;
+          try {
+            settings = await invoke("set_protocol_lock", { protocol: next });
+            render();
+          } catch (_) {}
+        });
+
+        const left = document.createElement("div");
+        left.className = "proto-row-left";
+        const dot = document.createElement("span");
+        dot.className = `proto-dot ${st}`;
+        const info = document.createElement("div");
+        info.className = "proto-row-info";
+
+        const nameDiv = document.createElement("div");
+        nameDiv.className = "proto-row-name";
+        nameDiv.textContent = `${isLocked ? "🔒 " : ""}\u2066${item.label}\u2069`;
+
+        const metaDiv = document.createElement("div");
+        metaDiv.className = "proto-row-meta";
+        const spd = formatProtoSpeed(item.best_speed_bps);
+        const ping = item.best_delay_ms > 0 ? `${item.best_delay_ms}ms` : "";
+        const avail = Number(item.available_nodes || 0);
+        const nodesTxt = avail > 0
+          ? (isFa ? `${toPersianDigits(avail)} ${t.protoNodesSuffix}` : `${avail} ${avail === 1 ? "node" : t.protoNodesSuffix}`)
+          : t.protoStatusUnavailable;
+        const iso = (s) => (s ? `\u2066${s}\u2069` : "");
+        metaDiv.textContent = [nodesTxt, iso(spd), iso(ping)].filter(Boolean).join(" • ");
+
+        info.appendChild(nameDiv);
+        info.appendChild(metaDiv);
+        left.appendChild(dot);
+        left.appendChild(info);
+
+        const badges = document.createElement("div");
+        badges.className = "proto-row-badges";
+        badges.dir = "ltr";
+
+        const mkBadge = (text, cls) => {
+          const b = document.createElement("span");
+          b.className = `proto-badge ${cls}`;
+          b.textContent = text;
+          return b;
+        };
+
+        if (st === "working" || st === "degraded") {
+          badges.appendChild(mkBadge(item.web_ok ? "Web✓" : "Web✗", item.web_ok ? "ok" : "warn"));
+          badges.appendChild(mkBadge(item.youtube_ok ? "YT✓" : "YT✗", item.youtube_ok ? "ok" : "warn"));
+        } else if (st === "fake") {
+          badges.appendChild(mkBadge(t.protoStatusFake, "fake"));
+        } else if (st === "blocked") {
+          badges.appendChild(mkBadge(t.protoStatusBlocked, "bad"));
+        } else if (st === "testing") {
+          badges.appendChild(mkBadge(t.protoStatusTesting, "scan"));
+        } else if (st === "unavailable") {
+          badges.appendChild(mkBadge(t.protoStatusUnavailable, ""));
+        } else {
+          badges.appendChild(mkBadge(t.protoStatusIdle, ""));
+        }
+
+        row.appendChild(left);
+        row.appendChild(badges);
+        sec.appendChild(row);
+      }
+      listEl.appendChild(sec);
+    }
+
+    // Isolated Emergency / DPI-Bypass method row (opt-in, strictly separate from >= 1 MB/s pool)
+    const emSec = document.createElement("div");
+    emSec.className = "proto-cat-section";
+    const emLbl = document.createElement("div");
+    emLbl.className = "proto-cat-label emergency";
+    emLbl.textContent = t.protoCatEmergency;
+    emSec.appendChild(emLbl);
+
+    const emRow = document.createElement("button");
+    emRow.type = "button";
+    emRow.id = "protoMethodSosByedpi";
+    emRow.className = `proto-row${emOn ? " emergency-active" : ""}`;
+    emRow.addEventListener("click", toggleEmergencyMode);
+
+    const emLeft = document.createElement("div");
+    emLeft.className = "proto-row-left";
+    const emDot = document.createElement("span");
+    emDot.className = `proto-dot ${emOn ? "degraded" : "idle"}`;
+    const emInfo = document.createElement("div");
+    emInfo.className = "proto-row-info";
+    const emName = document.createElement("div");
+    emName.className = "proto-row-name";
+    emName.textContent = `${emOn ? "⚠ " : ""}\u2066SOS (ByeDPI)\u2069`;
+    const emMeta = document.createElement("div");
+    emMeta.className = "proto-row-meta";
+    emMeta.textContent = t.protoSosSub;
+    emInfo.appendChild(emName);
+    emInfo.appendChild(emMeta);
+    emLeft.appendChild(emDot);
+    emLeft.appendChild(emInfo);
+
+    const emBadges = document.createElement("div");
+    emBadges.className = "proto-row-badges";
+    const emBadge = document.createElement("span");
+    emBadge.className = `proto-badge${emOn ? " warn" : ""}`;
+    emBadge.textContent = emOn ? t.protoSosOn : t.protoSosOff;
+    emBadges.appendChild(emBadge);
+
+    emRow.appendChild(emLeft);
+    emRow.appendChild(emBadges);
+    emSec.appendChild(emRow);
+    listEl.appendChild(emSec);
+  }
+
+  function openProtocolHubModal() {
+    el("protocolHubModal")?.classList.remove("hidden");
+    render();
+  }
+
+  el("protoSummaryBar")?.addEventListener("click", (e) => {
+    if (e.target.closest("button")) return;
+    openProtocolHubModal();
+  });
+  el("protoSummaryBar")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openProtocolHubModal();
+    }
+  });
+  el("protoHubCloseBtn")?.addEventListener("click", () => {
+    el("protocolHubModal")?.classList.add("hidden");
+  });
+  el("protocolHubModal")?.addEventListener("click", (e) => {
+    if (e.target === el("protocolHubModal")) {
+      el("protocolHubModal").classList.add("hidden");
+    }
+  });
+
+  async function setAutoProtocolLock(e) {
+    if (e) e.stopPropagation();
+    try {
+      settings = await invoke("set_protocol_lock", { protocol: "auto" });
+      render();
+    } catch (_) {}
+  }
+
+  async function toggleEmergencyMode(e) {
+    if (e) e.stopPropagation();
+    try {
+      const next = !Boolean(settings.emergency_mode);
+      settings = await invoke("set_emergency_mode", { enabled: next });
+      render();
+    } catch (_) {}
+  }
+
+  el("protoAutoBtn")?.addEventListener("click", setAutoProtocolLock);
+  el("protoHubAutoBtn")?.addEventListener("click", setAutoProtocolLock);
+
+  el("btnDeepScanProtocols")?.addEventListener("click", async () => {
+    if (deepScanBusy) return;
+    deepScanBusy = true;
+    render();
+    try {
+      const updated = await invoke("deep_scan_protocols");
+      if (Array.isArray(updated) && updated.length > 0) {
+        status.protocol_health = updated;
+      }
+    } catch (_) {
+    } finally {
+      deepScanBusy = false;
+      render();
+    }
+  });
+
   el("btnGamingMode").addEventListener("click", async () => {
     if (settings.gaming_mode) {
       try {
@@ -1258,12 +1661,10 @@
     } catch (_) {}
   });
 
-  const openRepo = () => invoke("open_external_url", { url: settings.repo_url });
-  const openTg = () => invoke("open_external_url", { url: settings.telegram_url });
-  const openCreator = () =>
-    invoke("open_external_url", {
-      url: settings.creator_telegram_url || "https://t.me/OneForAllHubBot",
-    });
+  const openExternal = (url) => invoke("open_external_url", { url }).catch(() => {});
+  const openRepo = () => openExternal(settings.repo_url);
+  const openTg = () => openExternal(settings.telegram_url);
+  const openCreator = () => openExternal(settings.creator_telegram_url || "https://t.me/OneForAllHubBot");
 
   el("btnTelegram").addEventListener("click", openTg);
   el("btnCreator").addEventListener("click", openCreator);
@@ -1272,7 +1673,7 @@
   el("aboutCreatorBtn").addEventListener("click", openCreator);
   el("aboutUpdateBtn").addEventListener("click", () => {
     const target = (updateResult && updateResult.release_page_url) || settings.repo_url;
-    invoke("open_external_url", { url: target });
+    openExternal(target);
   });
   el("aboutTgBtn").addEventListener("click", openTg);
   el("firstConnStarBtn").addEventListener("click", openRepo);
@@ -1285,7 +1686,7 @@
 
   el("updateDownloadBtn").addEventListener("click", () => {
     const target = (updateResult && updateResult.release_page_url) || (settings.repo_url + "/releases/latest");
-    invoke("open_external_url", { url: target });
+    openExternal(target);
     el("updateModal").classList.add("hidden");
     updateDismissed = true;
   });
@@ -1295,13 +1696,15 @@
   });
   el("updateLangToggle").addEventListener("click", async () => {
     const nextLang = settings.language === "fa" ? "en" : "fa";
-    settings = await invoke("set_language", { lang: nextLang });
-    render();
+    try {
+      settings = await invoke("set_language", { lang: nextLang });
+      render();
+    } catch (_) {}
   });
 
   // Cyber-Anime Torii Gate & Floating Hotaru Fireflies Backdrop
   const canvas = el("backdrop");
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas ? canvas.getContext("2d") : null;
   const fireflies = [
     { x: 0.12, y: 0.85, r: 3.5, s: 0.7, p: 0.0, c: "#00F5D4" },
     { x: 0.24, y: 0.62, r: 2.2, s: 1.1, p: 1.1, c: "#00E5FF" },
@@ -1318,6 +1721,7 @@
   ];
 
   function resizeCanvas() {
+    if (!canvas || !ctx) return;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.floor(window.innerWidth * dpr);
     canvas.height = Math.floor(window.innerHeight * dpr);
@@ -1326,7 +1730,32 @@
   window.addEventListener("resize", resizeCanvas);
   resizeCanvas();
 
-  function drawBackdrop(ts) {
+  let backdropRafId = null;
+  const reducedMotionMq = window.matchMedia
+    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    : null;
+
+  function stopBackdropLoop() {
+    if (backdropRafId !== null) {
+      cancelAnimationFrame(backdropRafId);
+      backdropRafId = null;
+    }
+  }
+
+  function startBackdropLoop() {
+    if (!ctx || document.visibilityState === "hidden") return;
+    if (reducedMotionMq && reducedMotionMq.matches) {
+      drawBackdrop(0, false);
+      return;
+    }
+    if (backdropRafId === null) {
+      backdropRafId = requestAnimationFrame((ts) => drawBackdrop(ts, true));
+    }
+  }
+
+  function drawBackdrop(ts, scheduleNext = true) {
+    backdropRafId = null;
+    if (!ctx) return;
     const w = window.innerWidth;
     const h = window.innerHeight;
     ctx.clearRect(0, 0, w, h);
@@ -1413,9 +1842,11 @@
       ctx.fill();
     }
 
-    requestAnimationFrame(drawBackdrop);
+    if (scheduleNext && document.visibilityState !== "hidden" && !(reducedMotionMq && reducedMotionMq.matches)) {
+      backdropRafId = requestAnimationFrame((nextTs) => drawBackdrop(nextTs, true));
+    }
   }
-  requestAnimationFrame(drawBackdrop);
+  startBackdropLoop();
 
   init();
 })();
